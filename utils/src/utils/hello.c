@@ -209,11 +209,11 @@ void liberar_conexion(int socket_cliente)
 
 // funciones extra
 
-t_log* iniciar_logger(void)
+t_log* iniciar_logger(char* nombre_modulo, t_log_level level)
 {
 	t_log* nuevo_logger;
 	
-	nuevo_logger = log_create("tp0.log","cliente",true,LOG_LEVEL_INFO);
+	nuevo_logger = log_create("log.log",nombre_modulo,true,level);
 
 	return nuevo_logger;
 }
@@ -243,10 +243,11 @@ void leer_consola(t_log* logger)
 	free(leido);
 }
 
-void paquete(int conexion, char* valor)
+void paquete(int conexion, modulo_code id, char* valor)
 {
 	t_paquete* paquete = crear_paquete();
 
+    agregar_a_paquete(paquete, &id, sizeof(modulo_code));
 	agregar_a_paquete(paquete, valor, strlen(valor) + 1);
 
 	enviar_paquete(paquete, conexion);

@@ -13,6 +13,7 @@
 #include <assert.h>
 #include <signal.h>
 #include <commons/config.h>
+#include <readline/readline.h>
 
 extern t_log* logger;
 
@@ -34,6 +35,16 @@ typedef struct
     op_code codigo_operacion;
     t_buffer* buffer;
 } t_paquete;
+
+typedef enum {
+    KERNEL_MEMORY,
+    KERNEL_SCHEDULER,
+    CPU,
+    IO,
+    MEMORY_STICK,
+    SWAP
+} modulo_code;
+
 
 /*-------------------------------- SERVIDOR ---------------------------------*/
 int iniciar_servidor(char* puerto);
