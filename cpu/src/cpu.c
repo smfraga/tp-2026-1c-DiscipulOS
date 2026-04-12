@@ -7,7 +7,7 @@ int main(int argc, char* argv[]) {
     int conexion;
 	char* ip_kernel_memory;
 	char* puerto_kernel_memory;
-
+	modulo_code id = CPU;
 	t_config* config;
 
 	/* ---------------- ARCHIVOS DE CONFIGURACION ---------------- */
@@ -41,9 +41,11 @@ int main(int argc, char* argv[]) {
     
 	conexion = crear_conexion(ip_kernel_memory, puerto_kernel_memory);
 
-	modulo_code id = CPU;
+	char id_string[10]; // Reservamos un lugarcito rápido para el número
+    sprintf(id_string, "%d", id); // Armamos el texto
+    
+    enviar_mensaje(id_string, conexion); // Ahora sí, mandamos un texto real
 	
-	paquete(conexion, id ,"HOLA SOY CPU");
 
 	terminar_programa(conexion, logger, config);
 }

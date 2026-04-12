@@ -14,7 +14,7 @@
 #include <signal.h>
 #include <commons/config.h>
 #include <readline/readline.h>
-
+#include <pthread.h>
 extern t_log* logger;
 
 /*-------------------------------- ESTADOS Y ESTRUCTURAS --------------------------------*/
@@ -51,9 +51,12 @@ int iniciar_servidor(char* puerto);
 int esperar_cliente(int socket_servidor);
 int recibir_operacion(int socket_cliente);
 void* recibir_buffer(int* size, int socket_cliente);
-void recibir_mensaje(int socket_cliente);
+char* recibir_mensaje(int socket_cliente);
 t_list* recibir_paquete(int socket_cliente);
 void iterator(char* value);
+
+
+void recibirOperaciones(int cliente_fd);
 
 /*-------------------------------- CLIENTE ----------------------------------*/
 void* serializar_paquete(t_paquete* paquete, int bytes);
@@ -73,4 +76,4 @@ void liberar_conexion(int socket_cliente);
 */
 void saludar(char* quien);
 
-#endif
+#endif 
