@@ -1,53 +1,92 @@
 // MEMORY STICK - fragui
 
-#include "../../utils/src/utils/hello.c"
+#include "../../utils/src/utils/hello.h"
 
+t_list *lista_sockets;
 
-int main(int argc, char* argv[]) {
+void *atenderCpu(void* arg)
+{
+	int socket_cliente = (int)(intptr_t)arg;
+	recibirOperaciones(socket_cliente);
+	return NULL;
+}
 
-    t_config* config;
-    char* puerto;
+void esperarConexiones(server_fd)
+{
+	while (true)
+	{
 
-    logger = log_create("log.log", "Memory Stick", 1, LOG_LEVEL_DEBUG);
-    
-    config = iniciar_config("src/memory_stick.config");
-    
-    if(config == NULL){
-        printf("4. Entré al IF del config NULL\n");
-        log_error(logger, "No se pudo encontrar el config");
-        abort();
-    }
-    
-    puerto = config_get_string_value(config, "PUERTO_MEMORY_STICK");	
-	printf("puerto: " , puerto);
-	if(puerto == NULL) {
-        log_error(logger, "ERROR: Falta PUERTO_MEMORY_STICK en memory_stick.config.");
-        abort();
-    }
+		int socket_cliente = accept(server_fd, NULL, NULL);
 
-	int server_fd = iniciar_servidor(puerto);
-	log_info(logger, "Servidor listo para recibir al cliente");
-	int cliente_fd = esperar_cliente(server_fd);
+		list_add(lista_sockets, (void *)(intptr_t)socket_cliente);
 
-	t_list* lista;
-	while (1) {
-		int cod_op = recibir_operacion(cliente_fd);
-		switch (cod_op) {
-		case MENSAJE:
-			recibir_mensaje(cliente_fd);
-			break;
-		case PAQUETE:
-			lista = recibir_paquete(cliente_fd);
-			log_info(logger, "Me llegaron los siguientes valores:\n");
-			list_iterate(lista, (void*) iterator);
-			break;
-		case -1:
-			log_error(logger, "el cliente se desconecto. Terminando servidor");
-			return EXIT_FAILURE;
-		default:
-			log_warning(logger,"Operacion desconocida. No quieras meter la pata");
+		int cod_op = recibir_operacion(socket_cliente);
+
+		if (cod_op != MENSAJE)
+		{
+			log_error(logger, "RECIBIMOS ALGO DIFERENTE A UN MENSAJE");
 			break;
 		}
+
+		char *mensaje = recibir_mensaje(socket_cliente);
+		int codigo = atoi(mensaje);
+		free(mensaje);
+
+		pthread_t hilo;
+
+		switch (codigo)
+		{
+		case CPU:
+			pthread_create(&hilo, NULL, atenderCpu, (void *)(intptr_t)socket_cliente);
+			pthread_detach(hilo);
+			break;
+		default:
+			log_error(logger, "No es un modulo valido");
+			return;
+		}
 	}
-	return EXIT_SUCCESS;
+}
+
+int main(int argc, char *argv[])
+{
+	t_config *config;
+	char *puerto;
+	char *archivo_config = argv[1];
+	modulo_code id = MEMORY_STICK;
+	lista_sockets = list_create();
+
+	config = iniciar_config(archivo_config);
+	if (config == NULL)
+	{
+		printf("No se pudo encontrar el config \n");
+		abort();
+	}
+
+	char* nivel_str = config_get_string_value(config, "LOG_LEVEL");
+    if (nivel_str == NULL) {
+        printf("ERROR: No se encontro LOG_LEVEL en el archivo config.\n");
+        abort();
+    }
+    t_log_level log_level = log_level_from_string(nivel_str);
+
+	logger = iniciar_logger("MEMORY_STICK", log_level);
+
+	puerto = config_get_string_value(config, "PUERTO_MEMORY_STICK");
+	if (puerto == NULL)
+	{
+		log_error(logger, "ERROR: Falta PUERTO_MEMORY_STICK");
+		abort();
+	}
+
+	int server_fd = iniciar_servidor(puerto);
+	
+    int conexion_kernel_memory = conectarConModulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config, id); // CONEXION COMO CLIENTE
+
+    liberar_conexion(conexion_kernel_memory);
+    log_destroy(logger);
+    config_destroy(config);
+
+	esperarConexiones(server_fd);
+
+	return 0;
 }

@@ -15,6 +15,8 @@
 #include <commons/config.h>
 #include <readline/readline.h>
 #include <pthread.h>
+#include <stdint.h>
+
 extern t_log* logger;
 
 /*-------------------------------- ESTADOS Y ESTRUCTURAS --------------------------------*/
@@ -54,8 +56,6 @@ void* recibir_buffer(int* size, int socket_cliente);
 char* recibir_mensaje(int socket_cliente);
 t_list* recibir_paquete(int socket_cliente);
 void iterator(char* value);
-
-
 void recibirOperaciones(int cliente_fd);
 
 /*-------------------------------- CLIENTE ----------------------------------*/
@@ -68,6 +68,16 @@ void agregar_a_paquete(t_paquete* paquete, void* valor, int tamanio);
 void enviar_paquete(t_paquete* paquete, int socket_cliente);
 void eliminar_paquete(t_paquete* paquete);
 void liberar_conexion(int socket_cliente);
+void paquete(int conexion, modulo_code id, char *valor);
+void terminar_programa(int conexion, t_log *logger, t_config *config);
+int conectarConModulo(char* configIp, char* configPuerto, t_config* config, modulo_code id);
+
+/*-------------------------------- FUNCIONES EXTRA ----------------------------------*/
+
+t_log *iniciar_logger(char *nombre_modulo, t_log_level level);
+t_config *iniciar_config(char *nombre_config);
+void leer_consola(t_log *logger);
+
 
 /**
 * @brief Imprime un saludo por consola

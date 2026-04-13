@@ -1,51 +1,41 @@
 // CPU - fragui
 
-#include "../../utils/src/utils/hello.c"
+#include "../../utils/src/utils/hello.h"
 
 int main(int argc, char* argv[]) {
     
     int conexion;
-	char* ip_kernel_memory;
-	char* puerto_kernel_memory;
 	modulo_code id = CPU;
 	t_config* config;
+	char *archivo_config = argv[1];
 
-	/* ---------------- ARCHIVOS DE CONFIGURACION ---------------- */
-
-	config = iniciar_config("src/cpu.config");
-	if(config == NULL){
-		printf("No se pudo crear el config");
+	config = iniciar_config(archivo_config);
+	if (config == NULL)
+	{
+		printf("No se pudo encontrar el config \n");
 		abort();
 	}
 
-	t_log_level log_level = log_level_from_string(config_get_string_value(config, "LOG_LEVEL"));	
+	char* nivel_str = config_get_string_value(config, "LOG_LEVEL");
+    if (nivel_str == NULL) {
+        printf("ERROR: No se encontro LOG_LEVEL en el archivo config.\n");
+        abort();
+    }
+    t_log_level log_level = log_level_from_string(nivel_str);
 
 	logger = iniciar_logger("CPU", log_level);
 
-	log_info(logger,"Soy un Log");
+	int conexion_kernel_memory = conectarConModulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config, id);
+	int conexion_kernel_scheduler = conectarConModulo("IP_KERNEL_SCHEDULER", "PUERTO_KERNEL_SCHEDULER", config, id);
+	int conexion_memory_stick = conectarConModulo("IP_MEMORY_STICK", "PUERTO_MEMORY_STICK", config, id);
 
-	ip_kernel_memory = config_get_string_value(config,"IP_KERNEL_MEMORY");	
-	puerto_kernel_memory = config_get_string_value(config,"PUERTO_KERNEL_MEMORY");
+	enviar_mensaje("Hola soy cpu \n", conexion_kernel_memory);
 
-	if(ip_kernel_memory == NULL || puerto_kernel_memory == NULL) {
-        log_error(logger, "ERROR: Faltan la IP o el PUERTO en cpu.config. Revisa el archivo.");
-        abort();
-    }	
+	liberar_conexion(conexion_kernel_memory);
+    liberar_conexion(conexion_kernel_scheduler);
+    liberar_conexion(conexion_memory_stick);
+    log_destroy(logger);
+    config_destroy(config);
 
-	log_info(logger,"IP_KERNEL_MEMORY: %s",ip_kernel_memory);
-	log_info(logger,"PUERTO_KERNEL_MEMORY: %s",puerto_kernel_memory);
-	
-	/* ---------------- CONEXION FINAL ---------------- */
-
-	leer_consola(logger);
-    
-	conexion = crear_conexion(ip_kernel_memory, puerto_kernel_memory);
-
-	char id_string[10]; // Reservamos un lugarcito rápido para el número
-    sprintf(id_string, "%d", id); // Armamos el texto
-    
-    enviar_mensaje(id_string, conexion); // Ahora sí, mandamos un texto real
-	
-
-	terminar_programa(conexion, logger, config);
+    return 0;
 }

@@ -34,7 +34,7 @@ int iniciar_servidor(char *puerto)
     listen(socket_servidor, SOMAXCONN);
 
     freeaddrinfo(servinfo);
-    log_info(logger, "Listo para escuchar a mi cliente");
+    log_debug(logger, "Listo para escuchar a mi cliente");
 
     return socket_servidor;
 }
@@ -42,7 +42,7 @@ int iniciar_servidor(char *puerto)
 int esperar_cliente(int socket_servidor)
 {
     int socket_cliente = accept(socket_servidor, NULL, NULL);
-    log_info(logger, "Se conecto un cliente!");
+    log_debug(logger, "Se conecto un cliente!");
     return socket_cliente;
 }
 
@@ -98,7 +98,35 @@ t_list *recibir_paquete(int socket_cliente)
 
 void iterator(char *value)
 {
-    log_info(logger, "%s", value);
+    log_debug(logger, "%s", value);
+}
+
+void recibirOperaciones(int cliente_fd)
+{
+    t_list *lista;
+    while (1)
+    {
+        int cod_op = recibir_operacion(cliente_fd);
+        switch (cod_op)
+        {
+        case MENSAJE:
+            char *mensaje = recibir_mensaje(cliente_fd);
+            log_debug(logger, mensaje);
+            free(mensaje);
+            break;
+        case PAQUETE:
+            lista = recibir_paquete(cliente_fd);
+            log_debug(logger, "Me llegaron los siguientes valores:\n");
+            list_iterate(lista, (void *)iterator);
+            break;
+        case -1:
+            log_error(logger, "el cliente se desconecto. Terminando servidor");
+            return;
+        default:
+            log_warning(logger, "Operacion desconocida. No quieras meter la pata");
+            return;
+        }
+    }
 }
 
 /*---------------------------------------------------CLIENTE-------------------------------------------------------------*/
@@ -208,6 +236,39 @@ void liberar_conexion(int socket_cliente)
     close(socket_cliente);
 }
 
+void paquete(int conexion, modulo_code id, char *valor)
+{
+    t_paquete *paquete = crear_paquete();
+
+    agregar_a_paquete(paquete, &id, sizeof(modulo_code));
+    agregar_a_paquete(paquete, valor, strlen(valor) + 1);
+
+    enviar_paquete(paquete, conexion);
+
+    eliminar_paquete(paquete);
+}
+
+void terminar_programa(int conexion, t_log *logger, t_config *config)
+{
+    log_destroy(logger);
+    config_destroy(config);
+    liberar_conexion(conexion);
+}
+
+int conectarConModulo(char* configIp, char* configPuerto, t_config* config, modulo_code id) {
+	
+	char* ip = config_get_string_value(config,configIp);	
+	char* puerto = config_get_string_value(config,configPuerto);
+    
+	int nueva_conexion = crear_conexion(ip, puerto);
+
+	char id_string[10];
+    sprintf(id_string, "%d", id);
+    enviar_mensaje(id_string, nueva_conexion);
+
+	return nueva_conexion;
+} 
+
 // funciones extra
 
 t_log *iniciar_logger(char *nombre_modulo, t_log_level level)
@@ -236,7 +297,7 @@ void leer_consola(t_log *logger)
 
     while (leido != NULL && strcmp(leido, "") != 0)
     {
-        log_info(logger, "%s", leido);
+        log_debug(logger, "%s", leido);
         free(leido);
 
         leido = readline("> ");
@@ -245,49 +306,3 @@ void leer_consola(t_log *logger)
     free(leido);
 }
 
-void paquete(int conexion, modulo_code id, char *valor)
-{
-    t_paquete *paquete = crear_paquete();
-
-    agregar_a_paquete(paquete, &id, sizeof(modulo_code));
-    agregar_a_paquete(paquete, valor, strlen(valor) + 1);
-
-    enviar_paquete(paquete, conexion);
-
-    eliminar_paquete(paquete);
-}
-
-void terminar_programa(int conexion, t_log *logger, t_config *config)
-{
-    log_destroy(logger);
-    config_destroy(config);
-    liberar_conexion(conexion);
-}
-
-void recibirOperaciones(cliente_fd)
-{
-    t_list *lista;
-    while (1)
-    {
-        int cod_op = recibir_operacion(cliente_fd);
-        switch (cod_op)
-        {
-        case MENSAJE:
-            char *mensaje = recibir_mensaje(cliente_fd);
-            log_info(logger, mensaje);
-            free(mensaje);
-            break;
-        case PAQUETE:
-            lista = recibir_paquete(cliente_fd);
-            log_info(logger, "Me llegaron los siguientes valores:\n");
-            list_iterate(lista, (void *)iterator);
-            break;
-        case -1:
-            log_error(logger, "el cliente se desconecto. Terminando servidor");
-            return EXIT_FAILURE;
-        default:
-            log_warning(logger, "Operacion desconocida. No quieras meter la pata");
-            break;
-        }
-    }
-}
