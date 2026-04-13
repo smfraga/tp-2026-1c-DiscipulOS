@@ -7,12 +7,14 @@ t_list *lista_sockets;
 void *atenderCpu(void* arg)
 {
 	int socket_cliente = (int)(intptr_t)arg;
+	log_debug(logger, "## CPU <ID CPU> Conectada");
 	recibirOperaciones(socket_cliente);
 	return NULL;
 }
 void *atenderMemoryStick(void* arg)
 {
 	int socket_cliente = (int)(intptr_t)arg;
+	log_debug(logger, "## Memory Stick de <TAMAÑO> bytes Conectada");
 	recibirOperaciones(socket_cliente);
 	return NULL;
 }
@@ -25,6 +27,7 @@ void *atenderSwap(void* arg)
 void *atenderKernelScheduler(void* arg)
 {
 	int socket_cliente = (int)(intptr_t)arg;
+	log_debug(logger, "## Kernel Scheduler Conectado - FD del socket: %d", socket_cliente);
 	recibirOperaciones(socket_cliente);
 	return NULL;
 }

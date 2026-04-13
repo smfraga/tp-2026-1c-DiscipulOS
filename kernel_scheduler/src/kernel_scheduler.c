@@ -7,6 +7,7 @@ t_list *lista_sockets;
 void *atenderCpu(void* arg)
 {
 	int socket_cliente = (int)(intptr_t)arg;
+	log_debug(logger, "## CPU <ID CPU> Conectada");
 	recibirOperaciones(socket_cliente);
 	return NULL;
 }
@@ -93,10 +94,10 @@ int main(int argc, char *argv[])
     int conexion_kernel_memory = conectarConModulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config, id); // CONEXION COMO CLIENTE
 
     liberar_conexion(conexion_kernel_memory);
+	log_debug(logger, "## Conectado a Kernel Memory");
+	esperarConexiones(server_fd);
     log_destroy(logger);
     config_destroy(config);
-
-	esperarConexiones(server_fd);
 
 	return 0;
 }

@@ -261,7 +261,6 @@ int conectarConModulo(char* configIp, char* configPuerto, t_config* config, modu
 	char* puerto = config_get_string_value(config,configPuerto);
     
 	int nueva_conexion = crear_conexion(ip, puerto);
-
 	char id_string[10];
     sprintf(id_string, "%d", id);
     enviar_mensaje(id_string, nueva_conexion);
