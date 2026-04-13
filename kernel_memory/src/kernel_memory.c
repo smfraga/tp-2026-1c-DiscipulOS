@@ -7,28 +7,37 @@ t_list *lista_sockets;
 void *atenderCpu(void* arg)
 {
 	int socket_cliente = (int)(intptr_t)arg;
-	log_debug(logger, "## CPU <ID CPU> Conectada");
-	recibirOperaciones(socket_cliente);
+	
+	recibir_operacion(socket_cliente);
+	char* id_string = recibir_mensaje(socket_cliente);
+	int id = atoi(id_string);
+	log_info(logger, "## CPU %d Conectada", id);
+
+	recibirOperaciones(socket_cliente, CPU);
 	return NULL;
 }
 void *atenderMemoryStick(void* arg)
 {
 	int socket_cliente = (int)(intptr_t)arg;
-	log_debug(logger, "## Memory Stick de <TAMAÑO> bytes Conectada");
-	recibirOperaciones(socket_cliente);
+
+	recibir_operacion(socket_cliente);
+	char* tamanio_string = recibir_mensaje(socket_cliente);
+	int tamanio = atoi(tamanio_string);
+	log_info(logger, "## Memory Stick de %d bytes Conectada", tamanio);
+
+	recibirOperaciones(socket_cliente, MEMORY_STICK);
 	return NULL;
 }
 void *atenderSwap(void* arg)
 {
 	int socket_cliente = (int)(intptr_t)arg;
-	recibirOperaciones(socket_cliente);
+	recibirOperaciones(socket_cliente, SWAP);
 	return NULL;
 }
 void *atenderKernelScheduler(void* arg)
 {
 	int socket_cliente = (int)(intptr_t)arg;
-	log_debug(logger, "## Kernel Scheduler Conectado - FD del socket: %d", socket_cliente);
-	recibirOperaciones(socket_cliente);
+	recibirOperaciones(socket_cliente, KERNEL_SCHEDULER);
 	return NULL;
 }
 
@@ -45,7 +54,7 @@ void esperarConexiones(server_fd)
 
 		if (cod_op != MENSAJE)
 		{
-			log_error(logger, "RECIBIMOS ALGO DIFERENTE A UN MENSAJE");
+			log_error(logger, "Recibimos algo diferente a un mensaje");
 			break;
 		}
 
@@ -70,6 +79,7 @@ void esperarConexiones(server_fd)
 			pthread_detach(hilo);
 			break;
 		case KERNEL_SCHEDULER:
+			log_info(logger, "## Kernel Scheduler Conectado - FD del socket: %d", socket_cliente);
 			pthread_create(&hilo, NULL, atenderKernelScheduler, (void *)(intptr_t)socket_cliente);
 			pthread_detach(hilo);
 			break;
@@ -85,7 +95,6 @@ int main(int argc, char *argv[])
 	t_config *config;
 	char *puerto;
 	char *archivo_config = argv[1];
-	modulo_code id = KERNEL_MEMORY;
 	lista_sockets = list_create();
 
 	config = iniciar_config(archivo_config);
@@ -107,7 +116,7 @@ int main(int argc, char *argv[])
 	puerto = config_get_string_value(config, "PUERTO_KERNEL_MEMORY");
 	if (puerto == NULL)
 	{
-		log_error(logger, "ERROR: Falta PUERTO_KERNEL_MEMORY");
+		log_error(logger, "Falta PUERTO_KERNEL_MEMORY");
 		abort();
 	}
 

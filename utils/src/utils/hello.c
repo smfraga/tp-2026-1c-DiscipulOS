@@ -34,7 +34,7 @@ int iniciar_servidor(char *puerto)
     listen(socket_servidor, SOMAXCONN);
 
     freeaddrinfo(servinfo);
-    log_debug(logger, "Listo para escuchar a mi cliente");
+    log_debug(logger, "Servidor levantado para escuchar clientes");
 
     return socket_servidor;
 }
@@ -42,7 +42,6 @@ int iniciar_servidor(char *puerto)
 int esperar_cliente(int socket_servidor)
 {
     int socket_cliente = accept(socket_servidor, NULL, NULL);
-    log_debug(logger, "Se conecto un cliente!");
     return socket_cliente;
 }
 
@@ -101,7 +100,7 @@ void iterator(char *value)
     log_debug(logger, "%s", value);
 }
 
-void recibirOperaciones(int cliente_fd)
+void recibirOperaciones(int cliente_fd, modulo_code id)
 {
     t_list *lista;
     while (1)
@@ -111,19 +110,17 @@ void recibirOperaciones(int cliente_fd)
         {
         case MENSAJE:
             char *mensaje = recibir_mensaje(cliente_fd);
-            log_debug(logger, mensaje);
             free(mensaje);
             break;
         case PAQUETE:
-            lista = recibir_paquete(cliente_fd);
-            log_debug(logger, "Me llegaron los siguientes valores:\n");
-            list_iterate(lista, (void *)iterator);
+            recibir_paquete(cliente_fd);
             break;
         case -1:
-            log_error(logger, "el cliente se desconecto. Terminando servidor");
+            char* modulo = obtener_nombre_modulo(id);
+            log_debug(logger, "Se desconecto el modulo %s", modulo);
             return;
         default:
-            log_warning(logger, "Operacion desconocida. No quieras meter la pata");
+            log_warning(logger, "Operacion desconocida");
             return;
         }
     }
@@ -255,15 +252,15 @@ void terminar_programa(int conexion, t_log *logger, t_config *config)
     liberar_conexion(conexion);
 }
 
-int conectarConModulo(char* configIp, char* configPuerto, t_config* config, modulo_code id) {
+int conectarConModulo(char* configIp, char* configPuerto, t_config* config, modulo_code modulo) {
 	
 	char* ip = config_get_string_value(config,configIp);	
 	char* puerto = config_get_string_value(config,configPuerto);
     
 	int nueva_conexion = crear_conexion(ip, puerto);
-	char id_string[10];
-    sprintf(id_string, "%d", id);
-    enviar_mensaje(id_string, nueva_conexion);
+	char modulo_string[10];
+    sprintf(modulo_string, "%d", modulo);
+    enviar_mensaje(modulo_string, nueva_conexion);
 
 	return nueva_conexion;
 } 
@@ -305,3 +302,14 @@ void leer_consola(t_log *logger)
     free(leido);
 }
 
+char* obtener_nombre_modulo(modulo_code id) {
+    switch(id) {
+        case KERNEL_MEMORY: return "KERNEL_MEMORY";
+        case KERNEL_SCHEDULER: return "KERNEL_SCHEDULER";
+        case CPU: return "CPU";
+        case IO: return "IO";
+        case MEMORY_STICK: return "MEMORY_STICK";
+        case SWAP: return "SWAP";
+        default: return "DESCONOCIDO";
+    }
+}

@@ -56,7 +56,7 @@ void* recibir_buffer(int* size, int socket_cliente);
 char* recibir_mensaje(int socket_cliente);
 t_list* recibir_paquete(int socket_cliente);
 void iterator(char* value);
-void recibirOperaciones(int cliente_fd);
+void recibirOperaciones(int cliente_fd, modulo_code id);
 
 /*-------------------------------- CLIENTE ----------------------------------*/
 void* serializar_paquete(t_paquete* paquete, int bytes);
@@ -77,6 +77,7 @@ int conectarConModulo(char* configIp, char* configPuerto, t_config* config, modu
 t_log *iniciar_logger(char *nombre_modulo, t_log_level level);
 t_config *iniciar_config(char *nombre_config);
 void leer_consola(t_log *logger);
+char* obtener_nombre_modulo(modulo_code id);
 
 
 /**

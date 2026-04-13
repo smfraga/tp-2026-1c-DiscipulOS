@@ -7,8 +7,13 @@ t_list *lista_sockets;
 void *atenderCpu(void* arg)
 {
 	int socket_cliente = (int)(intptr_t)arg;
-	log_debug(logger, "## CPU <ID CPU> Conectada");
-	recibirOperaciones(socket_cliente);
+	
+	int cod_op = recibir_operacion(socket_cliente);
+	char* id_string = recibir_mensaje(socket_cliente);
+	int id = atoi(id_string);
+	log_info(logger, "## CPU %d Conectada", id);
+
+	recibirOperaciones(socket_cliente, CPU);
 	return NULL;
 }
 
@@ -25,7 +30,7 @@ void esperarConexiones(server_fd)
 
 		if (cod_op != MENSAJE)
 		{
-			log_error(logger, "RECIBIMOS ALGO DIFERENTE A UN MENSAJE");
+			log_error(logger, "Recibimos algo diferente a un mensaje");
 			break;
 		}
 
@@ -53,8 +58,9 @@ int main(int argc, char *argv[])
 	t_config *config;
 	char *puerto;
 	char *archivo_config = argv[1];
-	modulo_code id = MEMORY_STICK;
+	modulo_code modulo = MEMORY_STICK;
 	lista_sockets = list_create();
+	char *tamanio = argv[2];
 
 	config = iniciar_config(archivo_config);
 	if (config == NULL)
@@ -75,16 +81,19 @@ int main(int argc, char *argv[])
 	puerto = config_get_string_value(config, "PUERTO_MEMORY_STICK");
 	if (puerto == NULL)
 	{
-		log_error(logger, "ERROR: Falta PUERTO_MEMORY_STICK");
+		log_error(logger, "Falta PUERTO_MEMORY_STICK");
 		abort();
 	}
 
 	int server_fd = iniciar_servidor(puerto);
 	
-    int conexion_kernel_memory = conectarConModulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config, id); // CONEXION COMO CLIENTE
+    int conexion_kernel_memory = conectarConModulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config, modulo); // CONEXION COMO CLIENTE
+	log_info(logger, "## Conectado a Kernel Memory");
+	
+	enviar_mensaje(tamanio, conexion_kernel_memory);
 
     liberar_conexion(conexion_kernel_memory);
-	log_debug(logger, "## Conectado a Kernel Memory");
+
 	esperarConexiones(server_fd);
     log_destroy(logger);
     config_destroy(config);

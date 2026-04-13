@@ -5,9 +5,10 @@
 int main(int argc, char* argv[]) {
     
     int conexion;
-	modulo_code id = CPU;
+	modulo_code modulo = CPU;
 	t_config* config;
 	char *archivo_config = argv[1];
+	char *id = argv[2];
 
 	config = iniciar_config(archivo_config);
 	if (config == NULL)
@@ -25,11 +26,14 @@ int main(int argc, char* argv[]) {
 
 	logger = iniciar_logger("CPU", log_level);
 
-	int conexion_kernel_memory = conectarConModulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config, id);
-	int conexion_kernel_scheduler = conectarConModulo("IP_KERNEL_SCHEDULER", "PUERTO_KERNEL_SCHEDULER", config, id);
-	int conexion_memory_stick = conectarConModulo("IP_MEMORY_STICK", "PUERTO_MEMORY_STICK", config, id);
+	int conexion_kernel_memory = conectarConModulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config, modulo);
+	int conexion_kernel_scheduler = conectarConModulo("IP_KERNEL_SCHEDULER", "PUERTO_KERNEL_SCHEDULER", config, modulo);
+	int conexion_memory_stick = conectarConModulo("IP_MEMORY_STICK", "PUERTO_MEMORY_STICK", config, modulo);
 
-	enviar_mensaje("Hola soy cpu \n", conexion_kernel_memory);
+	log_info(logger, "id %s", id);
+	enviar_mensaje(id, conexion_kernel_memory);
+	enviar_mensaje(id, conexion_kernel_scheduler);
+	enviar_mensaje(id, conexion_memory_stick);
 
 	liberar_conexion(conexion_kernel_memory);
     liberar_conexion(conexion_kernel_scheduler);
