@@ -8,13 +8,16 @@ void *atenderCpu(void* arg)
 {
 	int socket_cliente = (int)(intptr_t)arg;
 	
-	// int cod_op = recibir_operacion(socket_cliente); <-- warning a corregir
-	char* id_string = recibir_mensaje(socket_cliente);
-	int id = atoi(id_string);
+	t_list* datos_cpu  = recibir_paquete(socket_cliente);
+
+	int* puntero_id = list_get(datos_cpu, 0);
+	int id = *puntero_id;
+	
 	log_info(logger, "## CPU %d Conectada", id);
+
 	recibirOperaciones(socket_cliente, CPU);
 	log_debug(logger, "CPU %d desconectada", id);
-	return NULL;
+	return NULL;	
 }
 
 void esperarConexiones(int server_fd)
@@ -28,21 +31,11 @@ void esperarConexiones(int server_fd)
 
 		int cod_op = recibir_operacion(socket_cliente);
 
-		if (cod_op != MENSAJE)
-		{
-			log_error(logger, "Recibimos algo diferente a un mensaje");
-			break;
-		}
-
-		char *mensaje = recibir_mensaje(socket_cliente);
-		int codigo = atoi(mensaje);
-		free(mensaje);
-
 		pthread_t hilo;
 
-		switch (codigo)
+		switch (cod_op)
 		{
-		case CPU:
+		case HANDSHAKE_CPU:
 			pthread_create(&hilo, NULL, atenderCpu, (void *)(intptr_t)socket_cliente);
 			pthread_detach(hilo);
 			break;
@@ -53,14 +46,21 @@ void esperarConexiones(int server_fd)
 	}
 }
 
+void handshake(int tamanio, int conexion) {
+	t_paquete *paquete = crear_paquete();
+	agregar_a_paquete(paquete, HANDSHAKE_MEMORY_STICK, sizeof(int));
+    agregar_a_paquete(paquete, tamanio, sizeof(int));
+    enviar_paquete(paquete, conexion);
+    eliminar_paquete(paquete);
+}
+
 int main(int argc, char *argv[])
 {
 	t_config *config;
 	char *puerto;
 	char *archivo_config = argv[1];
-	modulo_code modulo = MEMORY_STICK;
 	lista_sockets = list_create();
-	char *tamanio = argv[2];
+	int tamanio = atoi(argv[2]);
 
 	config = iniciar_config(archivo_config);
 	if (config == NULL)
@@ -87,10 +87,10 @@ int main(int argc, char *argv[])
 
 	int server_fd = iniciar_servidor(puerto);
 	
-    int conexion_kernel_memory = conectarConModulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config, modulo); // CONEXION COMO CLIENTE
+    int conexion_kernel_memory = conectarConModulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config); // CONEXION COMO CLIENTE
 	log_info(logger, "## Conectado a Kernel Memory");
 	
-	enviar_mensaje(tamanio, conexion_kernel_memory);
+	handshake(tamanio, conexion_kernel_memory);
 
     liberar_conexion(conexion_kernel_memory);
 

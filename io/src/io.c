@@ -2,9 +2,15 @@
 
 #include "../../utils/src/utils/hello.h"
 
+void handshake(int conexion) {
+    t_paquete *paquete = crear_paquete();
+	agregar_a_paquete(paquete, HANDSHAKE_IO, sizeof(int));
+    enviar_paquete(paquete, conexion);
+    eliminar_paquete(paquete);
+}
+
 int main(int argc, char* argv[]) {
     
-	modulo_code modulo = IO;
 	t_config* config;
     char *archivo_config = argv[1];
 
@@ -24,8 +30,10 @@ int main(int argc, char* argv[]) {
 
 	logger = iniciar_logger("io.log", "IO", log_level);
 
-	int conexion_kernel_scheduler = conectarConModulo("IP_KERNEL_SCHEDULER", "PUERTO_KERNEL_SCHEDULER", config, modulo);
+	int conexion_kernel_scheduler = conectarConModulo("IP_KERNEL_SCHEDULER", "PUERTO_KERNEL_SCHEDULER", config);
     log_info(logger, "## Conectado a Kernel Scheduler");
+
+    handshake(conexion_kernel_scheduler);
 
     liberar_conexion(conexion_kernel_scheduler);
     log_destroy(logger);

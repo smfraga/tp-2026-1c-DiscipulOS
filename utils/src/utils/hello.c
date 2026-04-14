@@ -102,7 +102,6 @@ void iterator(char *value)
 
 void recibirOperaciones(int cliente_fd, modulo_code id)
 {
-    // t_list *lista; <-- warning a corregir
     while (1)
     {
         int cod_op = recibir_operacion(cliente_fd);
@@ -252,15 +251,11 @@ void terminar_programa(int conexion, t_log *logger, t_config *config)
     liberar_conexion(conexion);
 }
 
-int conectarConModulo(char* configIp, char* configPuerto, t_config* config, modulo_code modulo) {
+int conectarConModulo(char* configIp, char* configPuerto, t_config* config) {
 	
 	char* ip = config_get_string_value(config,configIp);	
 	char* puerto = config_get_string_value(config,configPuerto);
-    
 	int nueva_conexion = crear_conexion(ip, puerto);
-	char modulo_string[10];
-    sprintf(modulo_string, "%d", modulo);
-    enviar_mensaje(modulo_string, nueva_conexion);
 
 	return nueva_conexion;
 } 

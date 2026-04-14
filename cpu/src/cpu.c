@@ -2,14 +2,19 @@
 
 #include "../../utils/src/utils/hello.h"
 
+void handshake(int id, int conexion) {
+	t_paquete *paquete = crear_paquete();
+	agregar_a_paquete(paquete, HANDSHAKE_CPU, sizeof(int));
+    agregar_a_paquete(paquete, id, sizeof(int));
+    enviar_paquete(paquete, conexion);
+    eliminar_paquete(paquete);
+}
+
 int main(int argc, char* argv[]) {
 
 	t_config* config;
-
-	modulo_code modulo = CPU;
 	char *archivo_config = argv[1];
-	char *id = argv[2];
-
+	int id = atoi(argv[2]);
 
 	config = iniciar_config(archivo_config);
 	if (config == NULL)
@@ -31,13 +36,14 @@ int main(int argc, char* argv[]) {
 	free(archivo_log);
 	free(nombre_modulo);
 
-	int conexion_kernel_memory = conectarConModulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config, modulo);
-	int conexion_kernel_scheduler = conectarConModulo("IP_KERNEL_SCHEDULER", "PUERTO_KERNEL_SCHEDULER", config, modulo);
-	int conexion_memory_stick = conectarConModulo("IP_MEMORY_STICK", "PUERTO_MEMORY_STICK", config, modulo);
-	log_info(logger, "CPU %s conectada y esperando", id);
-	enviar_mensaje(id, conexion_kernel_memory);
-	enviar_mensaje(id, conexion_kernel_scheduler);
-	enviar_mensaje(id, conexion_memory_stick);
+	int conexion_kernel_memory = conectarConModulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config);
+	int conexion_kernel_scheduler = conectarConModulo("IP_KERNEL_SCHEDULER", "PUERTO_KERNEL_SCHEDULER", config);
+	int conexion_memory_stick = conectarConModulo("IP_MEMORY_STICK", "PUERTO_MEMORY_STICK", config);
+	log_debug(logger, "CPU %s conectada y esperando", id);
+
+	handshake(id, conexion_kernel_memory);
+	handshake(id, conexion_kernel_scheduler);
+	handshake(id, conexion_memory_stick);
 
 	liberar_conexion(conexion_kernel_memory);
     liberar_conexion(conexion_kernel_scheduler);

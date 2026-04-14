@@ -24,7 +24,16 @@ extern t_log* logger;
 typedef enum
 {
     MENSAJE,
-    PAQUETE
+    PAQUETE,
+
+    //HANDSHAKES
+    HANDSHAKE_CPU,
+    HANDSHAKE_MEMORY_STICK,
+    HANDSHAKE_IO,
+    HANDSHAKE_SWAP,
+    HANDSHAKE_KERNEL_SCHEDULER,
+    HANDSHAKE_KERNEL_MEMORY
+
 } op_code;
 
 typedef struct
@@ -71,7 +80,7 @@ void eliminar_paquete(t_paquete* paquete);
 void liberar_conexion(int socket_cliente);
 void paquete(int conexion, modulo_code id, char *valor);
 void terminar_programa(int conexion, t_log *logger, t_config *config);
-int conectarConModulo(char* configIp, char* configPuerto, t_config* config, modulo_code id);
+int conectarConModulo(char* configIp, char* configPuerto, t_config* config);
 
 /*-------------------------------- FUNCIONES EXTRA ----------------------------------*/
 

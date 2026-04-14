@@ -8,10 +8,13 @@ void *atenderCpu(void* arg)
 {
 	int socket_cliente = (int)(intptr_t)arg;
 	
-	recibir_operacion(socket_cliente);
-	char* id_string = recibir_mensaje(socket_cliente);
-	int id = atoi(id_string);
+	t_list* datos_cpu  = recibir_paquete(socket_cliente);
+
+	int* puntero_id = list_get(datos_cpu, 0);
+	int id = *puntero_id;
+	
 	log_info(logger, "## CPU %d Conectada", id);
+
 	recibirOperaciones(socket_cliente, CPU);
 	log_debug(logger, "CPU %d desconectada", id);
 	return NULL;	
@@ -20,9 +23,11 @@ void *atenderMemoryStick(void* arg)
 {
 	int socket_cliente = (int)(intptr_t)arg;
 
-	recibir_operacion(socket_cliente);
-	char* tamanio_string = recibir_mensaje(socket_cliente);
-	int tamanio = atoi(tamanio_string);
+	t_list* datos_memory_stick = recibir_paquete(socket_cliente);
+
+	int* puntero_tamanio = list_get(datos_memory_stick, 0);
+	int tamanio = *puntero_tamanio;
+
 	log_info(logger, "## Memory Stick de %d bytes Conectada", tamanio);
 
 	recibirOperaciones(socket_cliente, MEMORY_STICK);
@@ -31,6 +36,15 @@ void *atenderMemoryStick(void* arg)
 void *atenderSwap(void* arg)
 {
 	int socket_cliente = (int)(intptr_t)arg;
+
+	t_list* datos_swap = recibir_paquete(socket_cliente);
+
+	int* puntero_tamanio_bloque = list_get(datos_swap, 0);
+    int tamanio_bloque = *puntero_tamanio_bloque;
+
+	int* puntero_tamanio_total = list_get(datos_swap, 1);
+    int tamanio_total = *puntero_tamanio_total;
+
 	recibirOperaciones(socket_cliente, SWAP);
 	return NULL;
 }
@@ -52,39 +66,29 @@ void esperarConexiones(int server_fd)
 
 		int cod_op = recibir_operacion(socket_cliente);
 
-		if (cod_op != MENSAJE)
-		{
-			log_error(logger, "Recibimos algo diferente a un mensaje");
-			break;
-		}
-
-		char *mensaje = recibir_mensaje(socket_cliente);
-		int codigo = atoi(mensaje);
-		free(mensaje);
-
 		pthread_t hilo;
 
-		switch (codigo)
+		switch (cod_op)
 		{
-		case CPU:
+		case HANDSHAKE_CPU:
 			pthread_create(&hilo, NULL, atenderCpu, (void *)(intptr_t)socket_cliente);
 			pthread_detach(hilo);
 			break;
-		case MEMORY_STICK:
+		case HANDSHAKE_MEMORY_STICK:
 			pthread_create(&hilo, NULL, atenderMemoryStick, (void *)(intptr_t)socket_cliente);
 			pthread_detach(hilo);
 			break;
-		case SWAP:
+		case HANDSHAKE_SWAP:
 			pthread_create(&hilo, NULL, atenderSwap, (void *)(intptr_t)socket_cliente);
 			pthread_detach(hilo);
 			break;
-		case KERNEL_SCHEDULER:
+		case HANDSHAKE_KERNEL_SCHEDULER:
 			log_info(logger, "## Kernel Scheduler Conectado - FD del socket: %d", socket_cliente);
 			pthread_create(&hilo, NULL, atenderKernelScheduler, (void *)(intptr_t)socket_cliente);
 			pthread_detach(hilo);
 			break;
 		default:
-			log_error(logger, "No es un modulo valido");
+			log_error(logger, "No recibi un handshake");
 			return;
 		}
 	}
