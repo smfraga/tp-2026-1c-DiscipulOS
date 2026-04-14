@@ -4,7 +4,6 @@
 
 int main(int argc, char* argv[]) {
     
-    int conexion;
 	modulo_code modulo = IO;
 	t_config* config;
     char *archivo_config = argv[1];
@@ -23,7 +22,7 @@ int main(int argc, char* argv[]) {
     }
     t_log_level log_level = log_level_from_string(nivel_str);
 
-	logger = iniciar_logger("IO", log_level);
+	logger = iniciar_logger("io.log", "IO", log_level);
 
 	int conexion_kernel_scheduler = conectarConModulo("IP_KERNEL_SCHEDULER", "PUERTO_KERNEL_SCHEDULER", config, modulo);
     log_info(logger, "## Conectado a Kernel Scheduler");

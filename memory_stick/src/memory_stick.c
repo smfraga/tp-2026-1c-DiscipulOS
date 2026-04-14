@@ -8,16 +8,16 @@ void *atenderCpu(void* arg)
 {
 	int socket_cliente = (int)(intptr_t)arg;
 	
-	int cod_op = recibir_operacion(socket_cliente);
+	// int cod_op = recibir_operacion(socket_cliente); <-- warning a corregir
 	char* id_string = recibir_mensaje(socket_cliente);
 	int id = atoi(id_string);
 	log_info(logger, "## CPU %d Conectada", id);
-
 	recibirOperaciones(socket_cliente, CPU);
+	log_debug(logger, "CPU %d desconectada", id);
 	return NULL;
 }
 
-void esperarConexiones(server_fd)
+void esperarConexiones(int server_fd)
 {
 	while (true)
 	{
@@ -76,7 +76,7 @@ int main(int argc, char *argv[])
     }
     t_log_level log_level = log_level_from_string(nivel_str);
 
-	logger = iniciar_logger("MEMORY_STICK", log_level);
+	logger = iniciar_logger("memory_stick.log", "MEMORY_STICK", log_level);
 
 	puerto = config_get_string_value(config, "PUERTO_MEMORY_STICK");
 	if (puerto == NULL)

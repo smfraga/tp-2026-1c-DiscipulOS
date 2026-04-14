@@ -4,7 +4,6 @@
 
 int main(int argc, char* argv[]) {
     
-    int conexion;
 	modulo_code modulo = SWAP;
 	t_config* config;
     char *archivo_config = argv[1];
@@ -23,7 +22,7 @@ int main(int argc, char* argv[]) {
     }
     t_log_level log_level = log_level_from_string(nivel_str);
 
-	logger = iniciar_logger("SWAP", log_level);
+	logger = iniciar_logger("swap.log", "SWAP", log_level);
 
 	int conexion_kernel_memory = conectarConModulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config, modulo);
     log_info(logger, "## Conectado a Kernel Memory");

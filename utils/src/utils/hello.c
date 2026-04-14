@@ -102,7 +102,7 @@ void iterator(char *value)
 
 void recibirOperaciones(int cliente_fd, modulo_code id)
 {
-    t_list *lista;
+    // t_list *lista; <-- warning a corregir
     while (1)
     {
         int cod_op = recibir_operacion(cliente_fd);
@@ -117,7 +117,7 @@ void recibirOperaciones(int cliente_fd, modulo_code id)
             break;
         case -1:
             char* modulo = obtener_nombre_modulo(id);
-            log_debug(logger, "Se desconecto el modulo %s", modulo);
+            log_debug(logger, "Se desconectó %s", modulo);
             return;
         default:
             log_warning(logger, "Operacion desconocida");
@@ -267,11 +267,11 @@ int conectarConModulo(char* configIp, char* configPuerto, t_config* config, modu
 
 // funciones extra
 
-t_log *iniciar_logger(char *nombre_modulo, t_log_level level)
+t_log *iniciar_logger(char *archivo_log, char *nombre_modulo, t_log_level level)
 {
     t_log *nuevo_logger;
 
-    nuevo_logger = log_create("log.log", nombre_modulo, true, level);
+    nuevo_logger = log_create(archivo_log, nombre_modulo, true, level);
 
     return nuevo_logger;
 }

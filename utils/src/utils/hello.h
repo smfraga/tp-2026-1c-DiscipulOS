@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <commons/log.h>
 #include <commons/collections/list.h>
+#include <commons/string.h>
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -74,7 +75,7 @@ int conectarConModulo(char* configIp, char* configPuerto, t_config* config, modu
 
 /*-------------------------------- FUNCIONES EXTRA ----------------------------------*/
 
-t_log *iniciar_logger(char *nombre_modulo, t_log_level level);
+t_log *iniciar_logger(char *archivo_log, char *nombre_modulo, t_log_level level);
 t_config *iniciar_config(char *nombre_config);
 void leer_consola(t_log *logger);
 char* obtener_nombre_modulo(modulo_code id);

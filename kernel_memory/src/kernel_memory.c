@@ -12,9 +12,9 @@ void *atenderCpu(void* arg)
 	char* id_string = recibir_mensaje(socket_cliente);
 	int id = atoi(id_string);
 	log_info(logger, "## CPU %d Conectada", id);
-
 	recibirOperaciones(socket_cliente, CPU);
-	return NULL;
+	log_debug(logger, "CPU %d desconectada", id);
+	return NULL;	
 }
 void *atenderMemoryStick(void* arg)
 {
@@ -41,7 +41,7 @@ void *atenderKernelScheduler(void* arg)
 	return NULL;
 }
 
-void esperarConexiones(server_fd)
+void esperarConexiones(int server_fd)
 {
 	while (true)
 	{
@@ -111,7 +111,7 @@ int main(int argc, char *argv[])
     }
     t_log_level log_level = log_level_from_string(nivel_str);
 
-	logger = iniciar_logger("KERNEL_MEMORY", log_level);
+	logger = iniciar_logger("kernel_memory.log", "KERNEL_MEMORY", log_level);
 
 	puerto = config_get_string_value(config, "PUERTO_KERNEL_MEMORY");
 	if (puerto == NULL)
