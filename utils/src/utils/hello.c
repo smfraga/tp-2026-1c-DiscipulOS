@@ -4,11 +4,6 @@
 
 t_log *logger;
 
-void saludar(char *quien)
-{
-    printf("Hola desde %s!!\n", quien);
-}
-
 /*---------------------------------------------------SERVIDOR------------------------------------------------------------*/
 
 int iniciar_servidor(char *puerto)
@@ -93,36 +88,6 @@ t_list *recibir_paquete(int socket_cliente)
     }
     free(buffer);
     return valores;
-}
-
-void iterator(char *value)
-{
-    log_debug(logger, "%s", value);
-}
-
-void recibirOperaciones(int cliente_fd, modulo_code id)
-{
-    while (1)
-    {
-        int cod_op = recibir_operacion(cliente_fd);
-        switch (cod_op)
-        {
-        case MENSAJE:
-            char *mensaje = recibir_mensaje(cliente_fd);
-            free(mensaje);
-            break;
-        case PAQUETE:
-            recibir_paquete(cliente_fd);
-            break;
-        case -1:
-            char* modulo = obtener_nombre_modulo(id);
-            log_debug(logger, "Se desconectó %s", modulo);
-            return;
-        default:
-            log_warning(logger, "Operacion desconocida");
-            return;
-        }
-    }
 }
 
 /*---------------------------------------------------CLIENTE-------------------------------------------------------------*/
@@ -232,25 +197,6 @@ void liberar_conexion(int socket_cliente)
     close(socket_cliente);
 }
 
-void paquete(int conexion, modulo_code id, char *valor)
-{
-    t_paquete *paquete = crear_paquete();
-
-    agregar_a_paquete(paquete, &id, sizeof(modulo_code));
-    agregar_a_paquete(paquete, valor, strlen(valor) + 1);
-
-    enviar_paquete(paquete, conexion);
-
-    eliminar_paquete(paquete);
-}
-
-void terminar_programa(int conexion, t_log *logger, t_config *config)
-{
-    log_destroy(logger);
-    config_destroy(config);
-    liberar_conexion(conexion);
-}
-
 int conectarConModulo(char* configIp, char* configPuerto, t_config* config) {
 	
 	char* ip = config_get_string_value(config,configIp);	
@@ -260,7 +206,7 @@ int conectarConModulo(char* configIp, char* configPuerto, t_config* config) {
 	return nueva_conexion;
 } 
 
-// funciones extra
+/*---------------------------------------------------EXTRA-------------------------------------------------------------*/
 
 t_log *iniciar_logger(char *archivo_log, char *nombre_modulo, t_log_level level)
 {
@@ -278,33 +224,4 @@ t_config *iniciar_config(char *nombre_config)
     nuevo_config = config_create(nombre_config);
 
     return nuevo_config;
-}
-
-void leer_consola(t_log *logger)
-{
-    char *leido;
-
-    leido = readline("> ");
-
-    while (leido != NULL && strcmp(leido, "") != 0)
-    {
-        log_debug(logger, "%s", leido);
-        free(leido);
-
-        leido = readline("> ");
-    }
-
-    free(leido);
-}
-
-char* obtener_nombre_modulo(modulo_code id) {
-    switch(id) {
-        case KERNEL_MEMORY: return "KERNEL_MEMORY";
-        case KERNEL_SCHEDULER: return "KERNEL_SCHEDULER";
-        case CPU: return "CPU";
-        case IO: return "IO";
-        case MEMORY_STICK: return "MEMORY_STICK";
-        case SWAP: return "SWAP";
-        default: return "DESCONOCIDO";
-    }
 }

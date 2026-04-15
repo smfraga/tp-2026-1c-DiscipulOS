@@ -33,7 +33,6 @@ typedef enum
     HANDSHAKE_SWAP,
     HANDSHAKE_KERNEL_SCHEDULER,
     HANDSHAKE_KERNEL_MEMORY
-
 } op_code;
 
 typedef struct
@@ -65,8 +64,6 @@ int recibir_operacion(int socket_cliente);
 void* recibir_buffer(int* size, int socket_cliente);
 char* recibir_mensaje(int socket_cliente);
 t_list* recibir_paquete(int socket_cliente);
-void iterator(char* value);
-void recibirOperaciones(int cliente_fd, modulo_code id);
 
 /*-------------------------------- CLIENTE ----------------------------------*/
 void* serializar_paquete(t_paquete* paquete, int bytes);
@@ -78,23 +75,11 @@ void agregar_a_paquete(t_paquete* paquete, void* valor, int tamanio);
 void enviar_paquete(t_paquete* paquete, int socket_cliente);
 void eliminar_paquete(t_paquete* paquete);
 void liberar_conexion(int socket_cliente);
-void paquete(int conexion, modulo_code id, char *valor);
-void terminar_programa(int conexion, t_log *logger, t_config *config);
 int conectarConModulo(char* configIp, char* configPuerto, t_config* config);
 
 /*-------------------------------- FUNCIONES EXTRA ----------------------------------*/
 
 t_log *iniciar_logger(char *archivo_log, char *nombre_modulo, t_log_level level);
 t_config *iniciar_config(char *nombre_config);
-void leer_consola(t_log *logger);
-char* obtener_nombre_modulo(modulo_code id);
-
-
-/**
-* @brief Imprime un saludo por consola
-* @param quien Módulo desde donde se llama a la función
-* @return No devuelve nada
-*/
-void saludar(char* quien);
 
 #endif 

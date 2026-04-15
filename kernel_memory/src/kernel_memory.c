@@ -15,8 +15,6 @@ void *atenderCpu(void* arg)
 	
 	log_info(logger, "## CPU %d Conectada", id);
 
-	recibirOperaciones(socket_cliente, CPU);
-	log_debug(logger, "CPU %d desconectada", id);
 	return NULL;	
 }
 void *atenderMemoryStick(void* arg)
@@ -30,7 +28,6 @@ void *atenderMemoryStick(void* arg)
 
 	log_info(logger, "## Memory Stick de %d bytes Conectada", tamanio);
 
-	recibirOperaciones(socket_cliente, MEMORY_STICK);
 	return NULL;
 }
 void *atenderSwap(void* arg)
@@ -47,7 +44,6 @@ void *atenderSwap(void* arg)
     int tamanio_total = *puntero_tamanio_total;
 	log_debug(logger, "Tamanio total del swap: %d", tamanio_total);
 
-	recibirOperaciones(socket_cliente, SWAP);
 	return NULL;
 }
 void *atenderKernelScheduler(void* arg)
@@ -58,9 +54,8 @@ void *atenderKernelScheduler(void* arg)
 
 	int* puntero_pid0 = list_get(datos_kernel_scheduler, 0);
     int pid0 = *puntero_pid0;
-	log_debug(logger, "recibi el pid0: %d", pid0);
+	log_debug(logger, "Recibi el pid0: %d", pid0);
 
-	recibirOperaciones(socket_cliente, KERNEL_SCHEDULER);
 	return NULL;
 }
 

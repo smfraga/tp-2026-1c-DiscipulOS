@@ -15,14 +15,12 @@ void *atenderCpu(void* arg)
 	
 	log_info(logger, "## CPU %d Conectada", id);
 
-	recibirOperaciones(socket_cliente, CPU);
-	log_debug(logger, "CPU %d desconectada", id);
 	return NULL;	
 }
 void *atenderIo(void* arg)
 {
 	int socket_cliente = (int)(intptr_t)arg;
-	recibirOperaciones(socket_cliente, IO);
+
 	return NULL;
 }
 

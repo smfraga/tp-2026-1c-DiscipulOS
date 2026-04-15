@@ -15,8 +15,6 @@ void *atenderCpu(void* arg)
 	
 	log_info(logger, "## CPU %d Conectada", id);
 
-	recibirOperaciones(socket_cliente, CPU);
-	log_debug(logger, "CPU %d desconectada", id);
 	return NULL;	
 }
 
@@ -87,7 +85,7 @@ int main(int argc, char *argv[])
 
 	int server_fd = iniciar_servidor(puerto);
 	
-    int conexion_kernel_memory = conectarConModulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config); // CONEXION COMO CLIENTE
+    int conexion_kernel_memory = conectarConModulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config);
 	log_info(logger, "## Conectado a Kernel Memory");
 	
 	handshake(tamanio, conexion_kernel_memory);
