@@ -50,7 +50,7 @@ void esperarConexiones(int server_fd)
             pthread_detach(hilo);
 			break;
 		default:
-			log_error(logger, "No es un modulo valido");
+			log_error(logger, "No recibi un handshake");
 			return;
 		}
 	}
@@ -58,8 +58,8 @@ void esperarConexiones(int server_fd)
 
 void handshake(int pid0, int conexion) {
 	t_paquete *paquete = crear_paquete();
-	agregar_a_paquete(paquete, HANDSHAKE_KERNEL_SCHEDULER, sizeof(int));
-	agregar_a_paquete(paquete, pid0, sizeof(int));
+	paquete->codigo_operacion = HANDSHAKE_KERNEL_SCHEDULER;
+	agregar_a_paquete(paquete, &pid0, sizeof(int));
     enviar_paquete(paquete, conexion);
     eliminar_paquete(paquete);
 }
@@ -99,7 +99,6 @@ int main(int argc, char *argv[])
 
     int conexion_kernel_memory = conectarConModulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config); // CONEXION COMO CLIENTE
 	log_info(logger, "## Conectado a Kernel Memory");
-
 
 	handshake(pid0, conexion_kernel_memory);
 

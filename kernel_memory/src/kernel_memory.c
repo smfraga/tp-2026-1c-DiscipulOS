@@ -41,9 +41,11 @@ void *atenderSwap(void* arg)
 
 	int* puntero_tamanio_bloque = list_get(datos_swap, 0);
     int tamanio_bloque = *puntero_tamanio_bloque;
+	log_debug(logger, "Tamanio bloque del swap: %d", tamanio_bloque);
 
 	int* puntero_tamanio_total = list_get(datos_swap, 1);
     int tamanio_total = *puntero_tamanio_total;
+	log_debug(logger, "Tamanio total del swap: %d", tamanio_total);
 
 	recibirOperaciones(socket_cliente, SWAP);
 	return NULL;
@@ -51,6 +53,13 @@ void *atenderSwap(void* arg)
 void *atenderKernelScheduler(void* arg)
 {
 	int socket_cliente = (int)(intptr_t)arg;
+
+	t_list* datos_kernel_scheduler = recibir_paquete(socket_cliente);
+
+	int* puntero_pid0 = list_get(datos_kernel_scheduler, 0);
+    int pid0 = *puntero_pid0;
+	log_debug(logger, "recibi el pid0: %d", pid0);
+
 	recibirOperaciones(socket_cliente, KERNEL_SCHEDULER);
 	return NULL;
 }

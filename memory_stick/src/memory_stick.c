@@ -40,7 +40,7 @@ void esperarConexiones(int server_fd)
 			pthread_detach(hilo);
 			break;
 		default:
-			log_error(logger, "No es un modulo valido");
+			log_error(logger, "No recibi un handshake");
 			return;
 		}
 	}
@@ -48,8 +48,8 @@ void esperarConexiones(int server_fd)
 
 void handshake(int tamanio, int conexion) {
 	t_paquete *paquete = crear_paquete();
-	agregar_a_paquete(paquete, HANDSHAKE_MEMORY_STICK, sizeof(int));
-    agregar_a_paquete(paquete, tamanio, sizeof(int));
+	paquete->codigo_operacion = HANDSHAKE_MEMORY_STICK;
+    agregar_a_paquete(paquete, &tamanio, sizeof(int));
     enviar_paquete(paquete, conexion);
     eliminar_paquete(paquete);
 }

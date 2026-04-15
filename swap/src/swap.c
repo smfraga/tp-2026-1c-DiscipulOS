@@ -4,9 +4,9 @@
 
 void handshake(int tamanio_bloque, int tamanio_total, int conexion) {
     t_paquete *paquete = crear_paquete();
-	agregar_a_paquete(paquete, HANDSHAKE_SWAP, sizeof(int));
-    agregar_a_paquete(paquete, tamanio_bloque, sizeof(int));
-    agregar_a_paquete(paquete, tamanio_total, sizeof(int));
+	paquete->codigo_operacion = HANDSHAKE_SWAP;
+    agregar_a_paquete(paquete, &tamanio_bloque, sizeof(int));
+    agregar_a_paquete(paquete, &tamanio_total, sizeof(int));
     enviar_paquete(paquete, conexion);
     eliminar_paquete(paquete);
 }
