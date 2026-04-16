@@ -55,8 +55,7 @@ void esperarConexiones(int server_fd)
 }
 
 void handshake(int pid0, int conexion) {
-	t_paquete *paquete = crear_paquete();
-	paquete->codigo_operacion = HANDSHAKE_KERNEL_SCHEDULER;
+	t_paquete *paquete = crear_paquete(HANDSHAKE_KERNEL_SCHEDULER);
 	agregar_a_paquete(paquete, &pid0, sizeof(int));
     enviar_paquete(paquete, conexion);
     eliminar_paquete(paquete);

@@ -3,8 +3,7 @@
 #include "../../utils/src/utils/hello.h"
 
 void handshake(int conexion) {
-    t_paquete *paquete = crear_paquete();
-	paquete->codigo_operacion = HANDSHAKE_IO;
+    t_paquete *paquete = crear_paquete(HANDSHAKE_IO);
     enviar_paquete(paquete, conexion);
     eliminar_paquete(paquete);
 }

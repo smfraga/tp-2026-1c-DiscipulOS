@@ -45,8 +45,7 @@ void esperarConexiones(int server_fd)
 }
 
 void handshake(int tamanio, int conexion) {
-	t_paquete *paquete = crear_paquete();
-	paquete->codigo_operacion = HANDSHAKE_MEMORY_STICK;
+	t_paquete *paquete = crear_paquete(HANDSHAKE_MEMORY_STICK);
     agregar_a_paquete(paquete, &tamanio, sizeof(int));
     enviar_paquete(paquete, conexion);
     eliminar_paquete(paquete);
