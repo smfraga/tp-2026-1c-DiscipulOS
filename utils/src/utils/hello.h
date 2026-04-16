@@ -32,9 +32,25 @@ typedef enum
     HANDSHAKE_IO,
     HANDSHAKE_SWAP,
     HANDSHAKE_KERNEL_SCHEDULER,
-    HANDSHAKE_KERNEL_MEMORY
+    HANDSHAKE_KERNEL_MEMORY,
+    EJECUTAR_PROCESO,
+    SOLICITUD_CONTEXTO_EJECUCION,
+    RESPUESTA_CONTEXTO_EJECUCION
 } op_code;
 
+typedef struct {
+    uint32_t pc;
+    uint8_t ax;
+    uint8_t bx;
+    uint8_t cx;
+    uint8_t dx;
+    uint32_t eax;
+    uint32_t ebx;
+    uint32_t ecx;
+    uint32_t edx;
+    uint32_t si;
+    uint32_t di;
+} t_contexto_ejecucion;
 typedef struct
 {
     int size;
@@ -70,7 +86,7 @@ void* serializar_paquete(t_paquete* paquete, int bytes);
 int crear_conexion(char *ip, char* puerto);
 void enviar_mensaje(char* mensaje, int socket_cliente);
 void crear_buffer(t_paquete* paquete);
-t_paquete* crear_paquete(void);
+t_paquete* crear_paquete(op_code codigo);
 void agregar_a_paquete(t_paquete* paquete, void* valor, int tamanio);
 void enviar_paquete(t_paquete* paquete, int socket_cliente);
 void eliminar_paquete(t_paquete* paquete);
