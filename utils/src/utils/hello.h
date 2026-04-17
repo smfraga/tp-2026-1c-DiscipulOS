@@ -37,7 +37,9 @@ typedef enum
     //DEMAS
     EJECUTAR_PROCESO,
     SOLICITUD_CONTEXTO_EJECUCION,
-    RESPUESTA_CONTEXTO_EJECUCION
+    RESPUESTA_CONTEXTO_EJECUCION,
+    SOLICITUD_INSTRUCCION,
+    RESPUESTA_INSTRUCCION
 } op_code;
 
 typedef struct {
@@ -53,6 +55,29 @@ typedef struct {
     uint32_t si;
     uint32_t di;
 } t_contexto_ejecucion;
+
+typedef enum {
+    NOOP,
+    SET,
+    MOV_IN,
+    MOV_OUT,
+    SUM,
+    SUB,
+    JNZ,
+    COPY_MEM,
+    MUTEX_CREATE,
+    MUTEX_LOCK,
+    MUTEX_UNLOCK,
+    MEM_ALLOC,
+    MEM_FREE,
+    SLEEP,
+    STDOUT,
+    STDIN,
+    INIT_PROC,
+    EXIT,
+    ERROR
+} cod_instruccion;
+
 typedef struct
 {
     int size;
