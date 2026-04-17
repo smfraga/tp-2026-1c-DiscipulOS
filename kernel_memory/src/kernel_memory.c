@@ -15,7 +15,7 @@ void *atenderCpu(void* arg)
 	
 	log_info(logger, "## CPU %d Conectada", id);
 
-	list_destroy_and_destroy_elements(puntero_id, free);
+	list_destroy_and_destroy_elements(datos_cpu, free);
 }
 void *atenderMemoryStick(void* arg)
 {
