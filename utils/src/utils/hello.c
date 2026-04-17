@@ -90,6 +90,18 @@ t_list *recibir_paquete(int socket_cliente)
     return valores;
 }
 
+int procesar_puerto(t_config* config) {
+    int puerto = config_get_string_value(config, "PUERTO_SERVIDOR");
+    if (puerto == NULL)
+    {
+	    log_error(logger, "Falta el puerto del servidor en el config");
+	    abort();
+    }
+    return puerto;
+}
+
+
+
 /*---------------------------------------------------CLIENTE-------------------------------------------------------------*/
 
 void *serializar_paquete(t_paquete *paquete, int bytes)
@@ -224,4 +236,39 @@ t_config *iniciar_config(char *nombre_config)
     nuevo_config = config_create(nombre_config);
 
     return nuevo_config;
+}
+
+void error_argumentos(int argc, int cant_argumentos) {
+    if(argc < cant_argumentos + 1) {
+        printf("Faltan argumentos \n");
+        abort();
+    }
+}
+
+void error_config(t_config *config) {
+    if (config == NULL)
+	{
+		printf("No se pudo encontrar el config \n");
+		abort();
+	}
+}
+
+void error_log_level(char* nivel_str) {
+	if (nivel_str == NULL) {
+        printf("ERROR: No se encontro LOG_LEVEL en el archivo config.\n");
+        abort();
+	}
+}
+
+t_config* procesar_config(char *archivo_config) {
+    t_config *config  = iniciar_config(archivo_config);
+	error_config(config);
+	return config;
+}
+
+t_log_level procesar_log_level(t_config* config) {
+    char* nivel_str = config_get_string_value(config, "LOG_LEVEL");
+    error_log_level(nivel_str);
+    t_log_level log_level = log_level_from_string(nivel_str);
+    return log_level;
 }

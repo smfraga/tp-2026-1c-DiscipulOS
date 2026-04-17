@@ -32,23 +32,14 @@ tipo_io obtener_tipo_io(char* tipo_string) {
 
 int main(int argc, char* argv[]) {
     
+    error_argumentos(argc, 2);
+
 	t_config* config;
     char *archivo_config = argv[1];
     tipo_io tipo = obtener_tipo_io(argv[2]);
 
-	config = iniciar_config(archivo_config);
-	if (config == NULL)
-	{
-		printf("No se pudo encontrar el config \n");
-		abort();
-	}
-
-	char* nivel_str = config_get_string_value(config, "LOG_LEVEL");
-    if (nivel_str == NULL) {
-        printf("ERROR: No se encontro LOG_LEVEL en el archivo config.\n");
-        abort();
-    }
-    t_log_level log_level = log_level_from_string(nivel_str);
+	config = procesar_config(archivo_config);
+	t_log_level log_level = procesar_log_level(config);
 
 	logger = iniciar_logger("io.log", "IO", log_level);
 

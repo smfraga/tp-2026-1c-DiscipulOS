@@ -195,23 +195,14 @@ void ejecutar_ciclo_instruccion(int pid, int conexion_kernel_memory, int conexio
 
 int main(int argc, char* argv[]) {
 
+	error_argumentos(argc, 2);
+
 	t_config* config;
 	char *archivo_config = argv[1];
 	int id = atoi(argv[2]);
 
-	config = iniciar_config(archivo_config);
-	if (config == NULL)
-	{
-		printf("No se pudo encontrar el config \n");
-		abort();
-	}
-
-	char* nivel_str = config_get_string_value(config, "LOG_LEVEL");
-    if (nivel_str == NULL) {
-        printf("ERROR: No se encontro LOG_LEVEL en el archivo config.\n");
-        abort();
-    }
-    t_log_level log_level = log_level_from_string(nivel_str);
+	config = procesar_config(archivo_config);
+	t_log_level log_level = procesar_log_level(config);
 
 	// cada CPU tiene su propio archivo log independiente
 	char *archivo_log = string_from_format("cpu%d.log", id);
@@ -231,6 +222,7 @@ int main(int argc, char* argv[]) {
 	handshake(id, conexion_memory_stick);
 	
 	log_debug(logger, "Esperando a recibir ordenes para ejecutar procesos...");
+
 	while(1) {
 		int cod_op = recibir_operacion(conexion_kernel_scheduler);
 

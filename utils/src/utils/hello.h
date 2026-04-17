@@ -17,16 +17,18 @@
 #include <readline/readline.h>
 #include <pthread.h>
 #include <stdint.h>
+#include <fcntl.h>
 
 extern t_log* logger;
 
 /*-------------------------------- ESTADOS Y ESTRUCTURAS --------------------------------*/
 typedef enum
 {
+    // BASICOS
     MENSAJE,
     PAQUETE,
 
-    //HANDSHAKES
+    // HANDSHAKES
     HANDSHAKE_CPU,
     HANDSHAKE_MEMORY_STICK,
     HANDSHAKE_IO,
@@ -34,12 +36,21 @@ typedef enum
     HANDSHAKE_KERNEL_SCHEDULER,
     HANDSHAKE_KERNEL_MEMORY,
 
-    //DEMAS
+    // DEMAS (PONER DE QUE MODULO ES CADA UNO)
     EJECUTAR_PROCESO,
     SOLICITUD_CONTEXTO_EJECUCION,
     RESPUESTA_CONTEXTO_EJECUCION,
     SOLICITUD_INSTRUCCION,
-    RESPUESTA_INSTRUCCION
+    RESPUESTA_INSTRUCCION,
+
+    // SWAP
+    ESCRIBIR_BLOQUE,
+    LEER_BLOQUE,
+
+    // KERNEL MEMORY
+    ESCRITURA_EXITOSA,
+    LECTURA_EXITOSA,
+
 } op_code;
 
 typedef struct {
@@ -124,5 +135,10 @@ int conectarConModulo(char* configIp, char* configPuerto, t_config* config);
 
 t_log *iniciar_logger(char *archivo_log, char *nombre_modulo, t_log_level level);
 t_config *iniciar_config(char *nombre_config);
+void error_argumentos(int argc, int cant_argumentos);
+void error_config(t_config *config);
+void error_log_level(char* nivel_str);
+t_config* procesar_config(char *archivo_config);
+t_log_level procesar_log_level(t_config* config);
 
 #endif 

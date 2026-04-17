@@ -15,7 +15,7 @@ void *atenderCpu(void* arg)
 	
 	log_info(logger, "## CPU %d Conectada", id);
 
-	return NULL;	
+	list_destroy_and_destroy_elements(puntero_id, free);
 }
 void *atenderMemoryStick(void* arg)
 {
@@ -28,7 +28,7 @@ void *atenderMemoryStick(void* arg)
 
 	log_info(logger, "## Memory Stick de %d bytes Conectada", tamanio);
 
-	return NULL;
+	list_destroy_and_destroy_elements(datos_memory_stick, free);
 }
 void *atenderSwap(void* arg)
 {
@@ -44,7 +44,7 @@ void *atenderSwap(void* arg)
     int tamanio_total = *puntero_tamanio_total;
 	log_debug(logger, "Tamanio total del swap: %d", tamanio_total);
 
-	return NULL;
+	list_destroy_and_destroy_elements(datos_swap, free);
 }
 void *atenderKernelScheduler(void* arg)
 {
@@ -56,7 +56,7 @@ void *atenderKernelScheduler(void* arg)
     int pid0 = *puntero_pid0;
 	log_debug(logger, "Recibi el pid0: %d", pid0);
 
-	return NULL;
+	list_destroy_and_destroy_elements(datos_kernel_scheduler, free);
 }
 
 void esperarConexiones(int server_fd)
@@ -98,35 +98,21 @@ void esperarConexiones(int server_fd)
 	}
 }
 
-int main(int argc, char *argv[])
-{
+int main(int argc, char *argv[]) {
+
+	error_argumentos(argc, 1);
+	
 	t_config *config;
 	char *puerto;
 	char *archivo_config = argv[1];
 	lista_sockets = list_create();
 
-	config = iniciar_config(archivo_config);
-	if (config == NULL)
-	{
-		printf("No se pudo encontrar el config \n");
-		abort();
-	}
-
-	char* nivel_str = config_get_string_value(config, "LOG_LEVEL");
-    if (nivel_str == NULL) {
-        printf("ERROR: No se encontro LOG_LEVEL en el archivo config.\n");
-        abort();
-    }
-    t_log_level log_level = log_level_from_string(nivel_str);
+	config = procesar_config(archivo_config);
+	t_log_level log_level = procesar_log_level(config);
 
 	logger = iniciar_logger("kernel_memory.log", "KERNEL_MEMORY", log_level);
-
-	puerto = config_get_string_value(config, "PUERTO_KERNEL_MEMORY");
-	if (puerto == NULL)
-	{
-		log_error(logger, "Falta PUERTO_KERNEL_MEMORY");
-		abort();
-	}
+	
+	puerto = procesar_puerto(config);
 
 	int server_fd = iniciar_servidor(puerto);
 	

@@ -15,7 +15,7 @@ void *atenderCpu(void* arg)
 	
 	log_info(logger, "## CPU %d Conectada", id);
 
-	return NULL;	
+	list_destroy_and_destroy_elements(puntero_id, free);
 }
 
 void esperarConexiones(int server_fd)
@@ -51,36 +51,22 @@ void handshake(int tamanio, int conexion) {
     eliminar_paquete(paquete);
 }
 
-int main(int argc, char *argv[])
-{
+int main(int argc, char *argv[]) {
+
+	error_argumentos(argc, 2);
+
 	t_config *config;
 	char *puerto;
 	char *archivo_config = argv[1];
 	lista_sockets = list_create();
 	int tamanio = atoi(argv[2]);
 
-	config = iniciar_config(archivo_config);
-	if (config == NULL)
-	{
-		printf("No se pudo encontrar el config \n");
-		abort();
-	}
-
-	char* nivel_str = config_get_string_value(config, "LOG_LEVEL");
-    if (nivel_str == NULL) {
-        printf("ERROR: No se encontro LOG_LEVEL en el archivo config.\n");
-        abort();
-    }
-    t_log_level log_level = log_level_from_string(nivel_str);
+	config = procesar_config(archivo_config);
+	t_log_level log_level = procesar_log_level(config);
 
 	logger = iniciar_logger("memory_stick.log", "MEMORY_STICK", log_level);
 
-	puerto = config_get_string_value(config, "PUERTO_MEMORY_STICK");
-	if (puerto == NULL)
-	{
-		log_error(logger, "Falta PUERTO_MEMORY_STICK");
-		abort();
-	}
+	puerto = procesar_puerto(config);
 
 	int server_fd = iniciar_servidor(puerto);
 	
