@@ -19,7 +19,7 @@
 #include <stdint.h>
 #include <fcntl.h>
 
-extern t_log* logger;
+extern t_log *logger;
 
 /*-------------------------------- ESTADOS Y ESTRUCTURAS --------------------------------*/
 typedef enum
@@ -36,24 +36,28 @@ typedef enum
     HANDSHAKE_KERNEL_SCHEDULER,
     HANDSHAKE_KERNEL_MEMORY,
 
-    // DEMAS (PONER DE QUE MODULO ES CADA UNO)
+    // KERNEL SCHEDULER Y CPU
     EJECUTAR_PROCESO,
+
+    // KERNEL MEMORY Y CPU
     SOLICITUD_CONTEXTO_EJECUCION,
     RESPUESTA_CONTEXTO_EJECUCION,
     SOLICITUD_INSTRUCCION,
     RESPUESTA_INSTRUCCION,
 
-    // SWAP
+    // KERNEL MEMORY Y SWAP
+    ESCRITURA_EXITOSA,
+    LECTURA_EXITOSA,
     ESCRIBIR_BLOQUE,
     LEER_BLOQUE,
 
-    // KERNEL MEMORY
-    ESCRITURA_EXITOSA,
-    LECTURA_EXITOSA,
+    // KERNEL MEMORY Y KERNEL SCHEDULER
+    CREAR_PROCESO,
 
 } op_code;
 
-typedef struct {
+typedef struct
+{
     uint32_t pc;
     uint8_t ax;
     uint8_t bx;
@@ -67,7 +71,8 @@ typedef struct {
     uint32_t di;
 } t_contexto_ejecucion;
 
-typedef enum {
+typedef enum
+{
     NOOP,
     SET,
     MOV_IN,
@@ -92,16 +97,17 @@ typedef enum {
 typedef struct
 {
     int size;
-    void* stream;
+    void *stream;
 } t_buffer;
 
 typedef struct
 {
     op_code codigo_operacion;
-    t_buffer* buffer;
+    t_buffer *buffer;
 } t_paquete;
 
-typedef enum {
+typedef enum
+{
     KERNEL_MEMORY,
     KERNEL_SCHEDULER,
     CPU,
@@ -110,26 +116,25 @@ typedef enum {
     SWAP
 } modulo_code;
 
-
 /*-------------------------------- SERVIDOR ---------------------------------*/
-int iniciar_servidor(char* puerto);
+int iniciar_servidor(char *puerto);
 int esperar_cliente(int socket_servidor);
 int recibir_operacion(int socket_cliente);
-void* recibir_buffer(int* size, int socket_cliente);
-char* recibir_mensaje(int socket_cliente);
-t_list* recibir_paquete(int socket_cliente);
+void *recibir_buffer(int *size, int socket_cliente);
+char *recibir_mensaje(int socket_cliente);
+t_list *recibir_paquete(int socket_cliente);
 
 /*-------------------------------- CLIENTE ----------------------------------*/
-void* serializar_paquete(t_paquete* paquete, int bytes);
-int crear_conexion(char *ip, char* puerto);
-void enviar_mensaje(char* mensaje, int socket_cliente);
-void crear_buffer(t_paquete* paquete);
-t_paquete* crear_paquete(op_code codigo);
-void agregar_a_paquete(t_paquete* paquete, void* valor, int tamanio);
-void enviar_paquete(t_paquete* paquete, int socket_cliente);
-void eliminar_paquete(t_paquete* paquete);
+void *serializar_paquete(t_paquete *paquete, int bytes);
+int crear_conexion(char *ip, char *puerto);
+void enviar_mensaje(char *mensaje, int socket_cliente);
+void crear_buffer(t_paquete *paquete);
+t_paquete *crear_paquete(op_code codigo);
+void agregar_a_paquete(t_paquete *paquete, void *valor, int tamanio);
+void enviar_paquete(t_paquete *paquete, int socket_cliente);
+void eliminar_paquete(t_paquete *paquete);
 void liberar_conexion(int socket_cliente);
-int conectarConModulo(char* configIp, char* configPuerto, t_config* config);
+int conectarConModulo(char *configIp, char *configPuerto, t_config *config);
 
 /*-------------------------------- FUNCIONES EXTRA ----------------------------------*/
 
@@ -137,8 +142,8 @@ t_log *iniciar_logger(char *archivo_log, char *nombre_modulo, t_log_level level)
 t_config *iniciar_config(char *nombre_config);
 void error_argumentos(int argc, int cant_argumentos);
 void error_config(t_config *config);
-void error_log_level(char* nivel_str);
-t_config* procesar_config(char *archivo_config);
-t_log_level procesar_log_level(t_config* config);
+void error_log_level(char *nivel_str);
+t_config *procesar_config(char *archivo_config);
+t_log_level procesar_log_level(t_config *config);
 
-#endif 
+#endif

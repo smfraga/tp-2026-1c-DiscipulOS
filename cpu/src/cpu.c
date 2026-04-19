@@ -29,7 +29,6 @@ void recibir_contexto_ejecucion(int conexion) {
 
 }
 
-
 void solicitar_contexto_ejecucion(int pid, int conexion) {
 	t_paquete *paquete = crear_paquete(SOLICITUD_CONTEXTO_EJECUCION);
 	agregar_a_paquete(paquete, &pid, sizeof(int));
