@@ -2,7 +2,7 @@
 
 #include "../../utils/src/utils/hello.h"
 
-t_contexto_ejecucion registros;
+t_registros registros;
 
 void handshake(int id, int conexion) {
 	t_paquete *paquete = crear_paquete(HANDSHAKE_CPU);

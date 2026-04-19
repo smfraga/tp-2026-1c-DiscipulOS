@@ -69,7 +69,7 @@ typedef struct
     uint32_t edx;
     uint32_t si;
     uint32_t di;
-} t_contexto_ejecucion;
+} t_registros;
 
 typedef enum
 {

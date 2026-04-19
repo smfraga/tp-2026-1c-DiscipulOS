@@ -4,19 +4,20 @@
 
 t_list *lista_sockets;
 t_list *lista_procesos;
+char *scripts_basepath;
+t_config *config;
 
+typedef struct
+{
+	t_list *segmentos;
+	t_registros registros;
+} t_contexto_ejecucion;
 typedef struct
 {
 	int pid;
 	t_contexto_ejecucion contexto;
 	t_list *instrucciones;
 } t_pcb;
-
-typedef struct
-{
-	t_list *segmentos;
-	t_list *registros;
-} t_contexto_ejecucion;
 
 t_pcb *buscar_proceso(int pid)
 {
@@ -43,8 +44,8 @@ void recibir_operaciones_cpu(int conexion)
 			t_list *paquete = recibir_paquete(conexion);
 
 			int *puntero_pid = list_get(paquete, 0);
-			list_destroy_and_destroy_elements(paquete, free);
 			int pid = *puntero_pid;
+			list_destroy_and_destroy_elements(paquete, free);
 
 			t_pcb *proceso = buscar_proceso(pid);
 			if (proceso == NULL)
@@ -68,6 +69,65 @@ void recibir_operaciones_cpu(int conexion)
 	}
 }
 
+t_list *cargar_instrucciones(char *ruta_completa)
+{
+
+	FILE *archivo = fopen(ruta_completa, "r");
+	if (archivo == NULL)
+	{
+		log_error(logger, "No se pudo abrir el archivo %s", ruta_completa);
+		return NULL;
+	}
+
+	char buffer[256];
+
+	t_list *instrucciones = list_create();
+
+	while (fgets(buffer, sizeof(buffer), archivo) != NULL)
+	{
+		buffer[strcspn(buffer, "\n")] = '\0';
+		list_add(instrucciones, strdup(buffer));
+	}
+
+	fclose(archivo);
+	return instrucciones;
+}
+void inicializar_registros(t_pcb *nuevo_pcb)
+{
+	nuevo_pcb->contexto.registros.pc = 0;
+	nuevo_pcb->contexto.registros.ax = 0;
+	nuevo_pcb->contexto.registros.bx = 0;
+	nuevo_pcb->contexto.registros.cx = 0;
+	nuevo_pcb->contexto.registros.dx = 0;
+	nuevo_pcb->contexto.registros.eax = 0;
+	nuevo_pcb->contexto.registros.ebx = 0;
+	nuevo_pcb->contexto.registros.ecx = 0;
+	nuevo_pcb->contexto.registros.edx = 0;
+	nuevo_pcb->contexto.registros.si = 0;
+	nuevo_pcb->contexto.registros.di = 0;
+}
+
+void inicializar_nuevo_proceso(int pid_recibido, char *nombre_archivo)
+{
+
+	t_pcb *nuevo_pcb = malloc(sizeof(t_pcb));
+
+	nuevo_pcb->pid = pid_recibido;
+
+	inicializar_registros(nuevo_pcb);
+
+	char *base_path = config_get_string_value(config, "SCRIPTS_BASEPATH");
+	char *ruta_completa = string_from_format("%s/%s", base_path, nombre_archivo);
+
+	nuevo_pcb->instrucciones = cargar_instrucciones(ruta_completa);
+
+	free(ruta_completa);
+
+	// pthread_mutex_lock(&mutex_lista_procesos);
+	list_add(lista_procesos, nuevo_pcb);
+	// pthread_mutex_unlock(&mutex_lista_procesos);
+}
+
 void recibir_operaciones_ks(int conexion)
 {
 	while (1)
@@ -79,11 +139,12 @@ void recibir_operaciones_ks(int conexion)
 			t_list *paquete = recibir_paquete(conexion);
 
 			int *puntero_pid = list_get(paquete, 0);
-			char *archivo = list_get(paquete, 1);
+			int pid = *puntero_pid;
+			char *nombre_archivo = list_get(paquete, 1);
 
 			list_destroy_and_destroy_elements(paquete, free);
+			inicializar_nuevo_proceso(pid, nombre_archivo);
 
-			int pid = *puntero_pid;
 			break;
 		case -1:
 			log_error(logger, "KERNEL SCHEDULER desconectado");
@@ -197,17 +258,17 @@ int main(int argc, char *argv[])
 
 	error_argumentos(argc, 1);
 
-	t_config *config;
 	char *puerto;
 	char *archivo_config = argv[1];
 	lista_sockets = list_create();
-
+	lista_procesos = list_create();
 	config = procesar_config(archivo_config);
 	t_log_level log_level = procesar_log_level(config);
 
 	logger = iniciar_logger("kernel_memory.log", "KERNEL_MEMORY", log_level);
 
 	puerto = procesar_puerto(config);
+	scripts_basepath = config_get_string_value(config, "SCRIPTS_BASEPATH");
 
 	int server_fd = iniciar_servidor(puerto);
 
