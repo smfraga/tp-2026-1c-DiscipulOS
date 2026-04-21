@@ -4,7 +4,7 @@
 
 t_list *lista_sockets;
 
-void *atenderCpu(void* arg)
+void *atender_cpu(void* arg)
 {
 	int socket_cliente = (int)(intptr_t)arg;
 	
@@ -17,12 +17,12 @@ void *atenderCpu(void* arg)
 
 	list_destroy_and_destroy_elements(datos_cpu, free);	
 }
-void *atenderIo(void* arg)
+void *atender_io(void* arg)
 {
 	int socket_cliente = (int)(intptr_t)arg;
 }
 
-void esperarConexiones(int server_fd)
+void esperar_conexiones(int server_fd)
 {
 	while (true)
 	{
@@ -38,11 +38,11 @@ void esperarConexiones(int server_fd)
 		switch (cod_op)
 		{
 		case HANDSHAKE_CPU:
-			pthread_create(&hilo, NULL, atenderCpu, (void *)(intptr_t)socket_cliente);
+			pthread_create(&hilo, NULL, atender_cpu, (void *)(intptr_t)socket_cliente);
             pthread_detach(hilo);
 			break;
 		case HANDSHAKE_IO:
-			pthread_create(&hilo, NULL, atenderIo, (void *)(intptr_t)socket_cliente);
+			pthread_create(&hilo, NULL, atender_io, (void *)(intptr_t)socket_cliente);
             pthread_detach(hilo);
 			break;
 		default:
