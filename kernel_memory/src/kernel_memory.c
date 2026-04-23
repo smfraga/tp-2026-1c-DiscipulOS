@@ -105,19 +105,26 @@ void recibir_operaciones_cpu(int conexion)
 	while (1)
 	{
 		int cod_op = recibir_operacion(conexion);
+		t_list *paquete = recibir_paquete(conexion);
+		int *puntero_pid;
+		int pid;
+		t_paquete *nuevo_paquete;
+		int *puntero_direccion_memoria;
+		int direccion_memoria;
+		int *puntero_tamanio;
+		int tamanio;
+
 		switch (cod_op)
 		{
 		case SOLICITUD_CONTEXTO_EJECUCION:
-			t_list *paquete = recibir_paquete(conexion);
-
-			int *puntero_pid = list_get(paquete, 0);
-			int pid = *puntero_pid;
+			puntero_pid = list_get(paquete, 0);
+			pid = *puntero_pid;
 
 			list_destroy_and_destroy_elements(paquete, free);
 
 			t_contexto_ejecucion contexto = obtener_contexto_ejecucion(pid);
 
-			t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_CONTEXTO_EJECUCION);
+			nuevo_paquete = crear_paquete(RESPUESTA_CONTEXTO_EJECUCION);
 			agregar_a_paquete(nuevo_paquete, &(contexto.registros), sizeof(t_registros));
 			enviar_paquete(nuevo_paquete, conexion);
 			eliminar_paquete(nuevo_paquete);
@@ -127,17 +134,15 @@ void recibir_operaciones_cpu(int conexion)
 			// actualizar el contexto que nos manda la cpu
 			break;
 
-		case SOLICITUD_INSTRUCCION:
-			t_list *paquete = recibir_paquete(conexion);
-
-			int *puntero_pid = list_get(paquete, 0);
-			int pid = *puntero_pid;
+		case SOLICITUD_INSTRUCCION: 
+			puntero_pid = list_get(paquete, 0);
+			pid = *puntero_pid;
 			int *puntero_pc = list_get(paquete, 1);
 			int pc = *puntero_pc;
 
 			char *instruccion = obtener_instruccion(pid, pc);
 
-			t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_INSTRUCCION);
+			nuevo_paquete = crear_paquete(RESPUESTA_INSTRUCCION);
 			agregar_a_paquete(nuevo_paquete, instruccion, strlen(instruccion) + 1);
 			enviar_paquete(nuevo_paquete, conexion);
 
@@ -146,16 +151,14 @@ void recibir_operaciones_cpu(int conexion)
 			break;
 
 		case SOLICITUD_LECTURA_MEMORIA:
-			t_list *paquete = recibir_paquete(conexion);
-
-			int *puntero_direccion_memoria = list_get(paquete, 0);
-			int direccion_memoria = *puntero_direccion_memoria;
-			int *puntero_tamanio = list_get(paquete, 1);
-			int tamanio = *puntero_tamanio;
+			puntero_direccion_memoria = list_get(paquete, 0);
+			direccion_memoria = *puntero_direccion_memoria;
+			puntero_tamanio = list_get(paquete, 1);
+			tamanio = *puntero_tamanio;
 
 			char *contenido = obtener_contenido(direccion_memoria, tamanio);
 
-			t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_LECTURA_MEMORIA);
+			nuevo_paquete = crear_paquete(RESPUESTA_LECTURA_MEMORIA);
 			agregar_a_paquete(nuevo_paquete, contenido, tamanio);
 			enviar_paquete(nuevo_paquete, conexion);
 
@@ -164,17 +167,15 @@ void recibir_operaciones_cpu(int conexion)
 			break;
 
 		case SOLICITUD_ESCRITURA_MEMORIA:
-			t_list *paquete = recibir_paquete(conexion);
-
-			int *puntero_direccion_memoria = list_get(paquete, 0);
-			int direccion_memoria = *puntero_direccion_memoria;
-			int *puntero_tamanio = list_get(paquete, 1);
-			int tamanio = *puntero_tamanio;
+			puntero_direccion_memoria = list_get(paquete, 0);
+			direccion_memoria = *puntero_direccion_memoria;
+			puntero_tamanio = list_get(paquete, 1);
+			tamanio = *puntero_tamanio;
 			char *datos = list_get(paquete, 2);
 
 			bool pudo_escribir = escribir_contenido(direccion_memoria, tamanio, datos);
 
-			t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_ESCRITURA_MEMORIA);
+			nuevo_paquete = crear_paquete(RESPUESTA_ESCRITURA_MEMORIA);
 			agregar_a_paquete(nuevo_paquete, &pudo_escribir, sizeof(bool));
 			enviar_paquete(nuevo_paquete, conexion);
 
@@ -297,10 +298,12 @@ void recibir_operaciones_ks(int conexion)
 	while (1)
 	{
 		int cod_op = recibir_operacion(conexion);
+		t_list *paquete;
+
 		switch (cod_op)
 		{
 		case CREAR_PROCESO:
-			t_list *paquete = recibir_paquete(conexion);
+			paquete = recibir_paquete(conexion);
 
 			int *puntero_pid = list_get(paquete, 0);
 			int pid = *puntero_pid;
@@ -311,7 +314,7 @@ void recibir_operaciones_ks(int conexion)
 			break;
 
 		case CONSULTA_ESPACIO_MEMORIA:
-			t_list *paquete = recibir_paquete(conexion);
+			paquete = recibir_paquete(conexion);
 
 			int *puntero_espacio_memoria = list_get(paquete, 0);
 			int espacio_memoria = *puntero_espacio_memoria;
