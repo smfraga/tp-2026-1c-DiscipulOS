@@ -11,7 +11,8 @@ int main(int argc, char *argv[])
 
 	char *puerto;
 	char *archivo_config = argv[1];
-	lista_conexiones = list_create();
+	lista_conexiones_cpu = list_create();
+	lista_conexiones_ms = list_create();
 	lista_procesos = list_create();
 	config = procesar_config(archivo_config);
 	t_log_level log_level = procesar_log_level(config);
@@ -169,42 +170,40 @@ void recibir_operaciones_ks(int conexion)
 
 void *atender_cpu(void *conexion)
 {
-	int conexion_cpu = *(int*) conexion;
+	int conex_cpu = *(int*) conexion;
 
-	t_list *datos_cpu = recibir_paquete(conexion_cpu);
+	t_list *datos_cpu = recibir_paquete(conex_cpu);
 
 	int *puntero_id = list_get(datos_cpu, 0);
 	int id = *puntero_id;
 
-	conexion_modulo *modulo;
-	modulo->conexion = conexion_cpu;
-	modulo->identificador = &id;
-	modulo->modulo = CPU;
+	conexion_cpu *cpu;
+	cpu->conexion = conexion;
+	cpu->id = id;
 
-	list_add(lista_conexiones, modulo);
+	list_add(lista_conexiones_cpu, cpu);
 
 	log_info(logger, "## CPU %d Conectada", id);
 
-	recibir_operaciones_cpu(conexion_cpu);
+	recibir_operaciones_cpu(conex_cpu);
 
 	list_destroy_and_destroy_elements(datos_cpu, free);
 }
 
 void *atenderMemoryStick(void *conexion)
 {
-	int conexion_ms = *(int*) conexion;
+	int conex_ms = *(int*) conexion;
 
-	t_list *datos_memory_stick = recibir_paquete(conexion_ms);
+	t_list *datos_memory_stick = recibir_paquete(conex_ms);
 
 	int *puntero_tamanio = list_get(datos_memory_stick, 0);
 	int tamanio = *puntero_tamanio;
 
-	conexion_modulo *modulo;
-	modulo->conexion = conexion_ms;
-	modulo->identificador = NULL; // A completar
-	modulo->modulo = MEMORY_STICK;
+	conexion_ms *ms;
+	ms->conexion = conexion;
+	ms->direccion_memoria = NULL; // A completar
 
-	list_add(lista_conexiones, modulo);
+	list_add(lista_conexiones_ms, ms);
 
 	log_info(logger, "## Memory Stick de %d bytes Conectada", tamanio);
 
@@ -213,14 +212,7 @@ void *atenderMemoryStick(void *conexion)
 
 void *atenderSwap(void *conexion)
 {
-	int conexion_swap = *(int*) conexion;
-
-	conexion_modulo *modulo;
-	modulo->conexion = conexion_swap;
-	modulo->identificador = NULL;
-	modulo->modulo = SWAP;
-
-	list_add(lista_conexiones, modulo);
+	conexion_swap = *(int*) conexion;
 
 	t_list *datos_swap = recibir_paquete(conexion_swap);
 
@@ -237,14 +229,7 @@ void *atenderSwap(void *conexion)
 
 void *atenderKernelScheduler(void *conexion)
 {
-	int conexion_ks = *(int*) conexion;
-
-	conexion_modulo *modulo;
-	modulo->conexion = conexion_ks;
-	modulo->identificador = NULL;
-	modulo->modulo = KERNEL_SCHEDULER;
-
-	list_add(lista_conexiones, modulo);
+	conexion_ks = *(int*) conexion;
 
 	t_list *datos_kernel_scheduler = recibir_paquete(conexion_ks);
 
