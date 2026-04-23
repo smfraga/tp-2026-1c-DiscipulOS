@@ -2,6 +2,15 @@
 
 #include "kernel_memory.h"
 
+t_list *lista_conexiones_cpu;
+t_list *lista_conexiones_ms;
+int conexion_ks;
+int conexion_swap;
+t_list *lista_procesos;
+char *scripts_basepath;
+t_config *config;
+pthread_mutex_t mutex_lista_procesos;
+
 int main(int argc, char *argv[])
 {
 
@@ -26,22 +35,68 @@ int main(int argc, char *argv[])
 
 	esperar_conexiones(server_fd);
 
-	// guardar contextos
 	pthread_mutex_destroy(&mutex_lista_procesos);
 	return 0;
 }
 
-t_pcb *buscar_proceso(int pid)
+void esperar_conexiones(int server_fd)
 {
-
-	for (int i = 0; i < list_size(lista_procesos); i++)
+	while (1)
 	{
-		t_pcb *proceso = list_get(lista_procesos, i);
-		if (proceso->pid == pid)
+
+		int conexion = accept(server_fd, NULL, NULL);
+
+		int cod_op = recibir_operacion(conexion);
+
+		pthread_t hilo;
+
+		switch (cod_op)
 		{
-			return proceso;
+		case HANDSHAKE_CPU:
+			pthread_create(&hilo, NULL, atender_cpu, &conexion);
+			pthread_detach(hilo);
+			break;
+		case HANDSHAKE_MEMORY_STICK:
+			pthread_create(&hilo, NULL, atender_memory_stick, &conexion);
+			pthread_detach(hilo);
+			break;
+		case HANDSHAKE_SWAP:
+			pthread_create(&hilo, NULL, atender_swap, &conexion);
+			pthread_detach(hilo);
+			break;
+		case HANDSHAKE_KERNEL_SCHEDULER:
+			log_info(logger, "## Kernel Scheduler Conectado - FD del socket: %d", conexion);
+			pthread_create(&hilo, NULL, atender_kernel_scheduler, &conexion);
+			pthread_detach(hilo);
+			break;
+		default:
+			log_error(logger, "No recibi un handshake");
+			return;
 		}
 	}
+}
+
+void *atender_cpu(void *conexion)
+{
+	int conex_cpu = *(int *)conexion;
+
+	t_list *datos_cpu = recibir_paquete(conex_cpu);
+
+	int *puntero_id = list_get(datos_cpu, 0);
+	int id = *puntero_id;
+
+	conexion_cpu *cpu = malloc(sizeof(conexion_cpu));
+	cpu->conexion = conex_cpu;
+	cpu->id = id;
+
+	list_add(lista_conexiones_cpu, cpu);
+
+	log_info(logger, "## CPU %d Conectada", id);
+
+	recibir_operaciones_cpu(conex_cpu);
+
+	list_destroy_and_destroy_elements(datos_cpu, free);
+
 	return NULL;
 }
 
@@ -57,28 +112,265 @@ void recibir_operaciones_cpu(int conexion)
 
 			int *puntero_pid = list_get(paquete, 0);
 			int pid = *puntero_pid;
+
 			list_destroy_and_destroy_elements(paquete, free);
 
-			t_pcb *proceso = buscar_proceso(pid);
-			if (proceso == NULL)
-			{
-				log_error(logger, "PID %d no encontrado", pid);
-				break;
-			}
-			t_contexto_ejecucion contexto = proceso->contexto;
-			t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_CONTEXTO_EJECUCION);
+			t_contexto_ejecucion contexto = obtener_contexto_ejecucion(pid);
 
-			agregar_a_paquete(nuevo_paquete, &contexto, sizeof(contexto));
+			t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_CONTEXTO_EJECUCION);
+			agregar_a_paquete(nuevo_paquete, &(contexto.registros), sizeof(t_registros));
 			enviar_paquete(nuevo_paquete, conexion);
 			eliminar_paquete(nuevo_paquete);
 			break;
+
+		case ACTUALIZAR_CONTEXTO_EJECUCION:
+			// actualizar el contexto que nos manda la cpu
+			break;
+
+		case SOLICITUD_INSTRUCCION:
+			t_list *paquete = recibir_paquete(conexion);
+
+			int *puntero_pid = list_get(paquete, 0);
+			int pid = *puntero_pid;
+			int *puntero_pc = list_get(paquete, 1);
+			int pc = *puntero_pc;
+
+			char *instruccion = obtener_instruccion(pid, pc);
+
+			t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_INSTRUCCION);
+			agregar_a_paquete(nuevo_paquete, instruccion, strlen(instruccion) + 1);
+			enviar_paquete(nuevo_paquete, conexion);
+
+			eliminar_paquete(nuevo_paquete);
+			list_destroy_and_destroy_elements(paquete, free);
+			break;
+
+		case SOLICITUD_LECTURA_MEMORIA:
+			t_list *paquete = recibir_paquete(conexion);
+
+			int *puntero_direccion_memoria = list_get(paquete, 0);
+			int direccion_memoria = *puntero_direccion_memoria;
+			int *puntero_tamanio = list_get(paquete, 1);
+			int tamanio = *puntero_tamanio;
+
+			char *contenido = obtener_contenido(direccion_memoria, tamanio);
+
+			t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_LECTURA_MEMORIA);
+			agregar_a_paquete(nuevo_paquete, contenido, tamanio);
+			enviar_paquete(nuevo_paquete, conexion);
+
+			list_destroy_and_destroy_elements(paquete, free);
+			eliminar_paquete(nuevo_paquete);
+			break;
+
+		case SOLICITUD_ESCRITURA_MEMORIA:
+			t_list *paquete = recibir_paquete(conexion);
+
+			int *puntero_direccion_memoria = list_get(paquete, 0);
+			int direccion_memoria = *puntero_direccion_memoria;
+			int *puntero_tamanio = list_get(paquete, 1);
+			int tamanio = *puntero_tamanio;
+			char *datos = list_get(paquete, 2);
+
+			bool pudo_escribir = escribir_contenido(direccion_memoria, tamanio, datos);
+
+			t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_ESCRITURA_MEMORIA);
+			agregar_a_paquete(nuevo_paquete, &pudo_escribir, sizeof(bool));
+			enviar_paquete(nuevo_paquete, conexion);
+
+			eliminar_paquete(nuevo_paquete);
+			list_destroy_and_destroy_elements(paquete, free);
+			break;
+
 		case -1:
 			log_error(logger, "CPU desconectada");
 			return;
+
 		default:
 			break;
 		}
 	}
+}
+
+t_contexto_ejecucion obtener_contexto_ejecucion(int pid)
+{
+	t_proceso *proceso = buscar_proceso(pid);
+	return proceso->contexto;
+}
+
+t_proceso *buscar_proceso(int pid)
+{
+	pthread_mutex_lock(&mutex_lista_procesos);
+	for (int i = 0; i < list_size(lista_procesos); i++)
+	{
+		t_proceso *proceso = list_get(lista_procesos, i);
+		if (proceso->pid == pid)
+		{
+			pthread_mutex_unlock(&mutex_lista_procesos);
+			return proceso;
+		}
+	}
+	pthread_mutex_unlock(&mutex_lista_procesos);
+	log_error(logger, "Proceso no encontrado");
+	return NULL;
+}
+
+char *obtener_instruccion(int pid, int pc)
+{
+	t_proceso *proceso = buscar_proceso(pid);
+	t_list *intrucciones = proceso->instrucciones;
+	return list_get(intrucciones, pc);
+}
+
+char *obtener_contenido(int direccion_memoria, int tamanio) {
+	// obtener ms y pedir el contenido
+	return "Contenido";
+}
+
+bool escribir_contenido(int direccion_memoria, int tamanio, char *datos) {
+	// verificar si es posible
+	// si es podible, enviar mensaje a ms para q escriba y retornar true
+	// sino, retornar false
+	return true;
+}
+
+void *atender_memory_stick(void *conexion)
+{
+	int conex_ms = *(int *)conexion;
+
+	t_list *datos_memory_stick = recibir_paquete(conex_ms);
+
+	int *puntero_tamanio = list_get(datos_memory_stick, 0);
+	int tamanio = *puntero_tamanio;
+
+	conexion_ms *ms = malloc(sizeof(conexion_ms));
+	ms->conexion = conex_ms;
+	ms->direccion_memoria = NULL; // A completar
+
+	list_add(lista_conexiones_ms, ms);
+
+	log_info(logger, "## Memory Stick de %d bytes Conectada", tamanio);
+
+	list_destroy_and_destroy_elements(datos_memory_stick, free);
+
+	return NULL;
+}
+
+void *atender_swap(void *conexion)
+{
+	conexion_swap = *(int *)conexion;
+
+	t_list *datos_swap = recibir_paquete(conexion_swap);
+
+	int *puntero_tamanio_bloque = list_get(datos_swap, 0);
+	int tamanio_bloque = *puntero_tamanio_bloque;
+	log_debug(logger, "Tamanio bloque del swap: %d", tamanio_bloque);
+
+	int *puntero_tamanio_total = list_get(datos_swap, 1);
+	int tamanio_total = *puntero_tamanio_total;
+	log_debug(logger, "Tamanio total del swap: %d", tamanio_total);
+
+	list_destroy_and_destroy_elements(datos_swap, free);
+
+	return NULL;
+}
+
+void *atender_kernel_scheduler(void *conexion)
+{
+	conexion_ks = *(int *)conexion;
+
+	t_list *datos_kernel_scheduler = recibir_paquete(conexion_ks);
+
+	int *puntero_pid0 = list_get(datos_kernel_scheduler, 0);
+	int pid0 = *puntero_pid0;
+	log_debug(logger, "Recibi el pid0: %d", pid0);
+
+	recibir_operaciones_ks(conexion_ks);
+
+	list_destroy_and_destroy_elements(datos_kernel_scheduler, free);
+
+	return NULL;
+}
+
+void recibir_operaciones_ks(int conexion)
+{
+	while (1)
+	{
+		int cod_op = recibir_operacion(conexion);
+		switch (cod_op)
+		{
+		case CREAR_PROCESO:
+			t_list *paquete = recibir_paquete(conexion);
+
+			int *puntero_pid = list_get(paquete, 0);
+			int pid = *puntero_pid;
+			char *nombre_archivo = list_get(paquete, 1);
+
+			inicializar_nuevo_proceso(pid, nombre_archivo);
+			list_destroy_and_destroy_elements(paquete, free);
+			break;
+
+		case CONSULTA_ESPACIO_MEMORIA:
+			t_list *paquete = recibir_paquete(conexion);
+
+			int *puntero_espacio_memoria = list_get(paquete, 0);
+			int espacio_memoria = *puntero_espacio_memoria;
+
+			int mock = obtener_espacio_memoria();
+
+			t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_ESPACIO_MEMORIA);
+			agregar_a_paquete(nuevo_paquete, &mock, sizeof(int));
+			enviar_paquete(nuevo_paquete, conexion);
+
+			eliminar_paquete(nuevo_paquete);
+			list_destroy_and_destroy_elements(paquete, free);
+			break;
+		case -1:
+			log_error(logger, "KERNEL SCHEDULER desconectado");
+			return;
+
+		default:
+			break;
+		}
+	}
+}
+
+void inicializar_nuevo_proceso(int pid_recibido, char *nombre_archivo)
+{
+
+	t_proceso *nuevo_pcb = malloc(sizeof(t_proceso));
+
+	nuevo_pcb->pid = pid_recibido;
+
+	inicializar_contexto(&(nuevo_pcb->contexto));
+
+	char *base_path = config_get_string_value(config, "SCRIPTS_BASEPATH");
+	char *ruta_completa = string_from_format("%s/%s", base_path, nombre_archivo);
+
+	nuevo_pcb->instrucciones = cargar_instrucciones(ruta_completa);
+
+	pthread_mutex_lock(&mutex_lista_procesos);
+	list_add(lista_procesos, nuevo_pcb);
+	pthread_mutex_unlock(&mutex_lista_procesos);
+
+	free(ruta_completa);
+}
+
+void inicializar_contexto(t_contexto_ejecucion *contexto)
+{
+	contexto->segmentos = list_create();
+
+	contexto->registros.pc = 0;
+	contexto->registros.ax = 0;
+	contexto->registros.bx = 0;
+	contexto->registros.cx = 0;
+	contexto->registros.dx = 0;
+	contexto->registros.eax = 0;
+	contexto->registros.ebx = 0;
+	contexto->registros.ecx = 0;
+	contexto->registros.edx = 0;
+	contexto->registros.si = 0;
+	contexto->registros.di = 0;
 }
 
 t_list *cargar_instrucciones(char *ruta_completa)
@@ -105,177 +397,7 @@ t_list *cargar_instrucciones(char *ruta_completa)
 	return instrucciones;
 }
 
-void inicializar_registros(t_pcb *nuevo_pcb)
+int obtener_espacio_memoria()
 {
-	nuevo_pcb->contexto.registros.pc = 0;
-	nuevo_pcb->contexto.registros.ax = 0;
-	nuevo_pcb->contexto.registros.bx = 0;
-	nuevo_pcb->contexto.registros.cx = 0;
-	nuevo_pcb->contexto.registros.dx = 0;
-	nuevo_pcb->contexto.registros.eax = 0;
-	nuevo_pcb->contexto.registros.ebx = 0;
-	nuevo_pcb->contexto.registros.ecx = 0;
-	nuevo_pcb->contexto.registros.edx = 0;
-	nuevo_pcb->contexto.registros.si = 0;
-	nuevo_pcb->contexto.registros.di = 0;
+	return INT_MAX; // Mock
 }
-
-void inicializar_nuevo_proceso(int pid_recibido, char *nombre_archivo)
-{
-
-	t_pcb *nuevo_pcb = malloc(sizeof(t_pcb));
-
-	nuevo_pcb->pid = pid_recibido;
-
-	inicializar_registros(nuevo_pcb);
-
-	char *base_path = config_get_string_value(config, "SCRIPTS_BASEPATH");
-	char *ruta_completa = string_from_format("%s/%s", base_path, nombre_archivo);
-
-	nuevo_pcb->instrucciones = cargar_instrucciones(ruta_completa);
-
-	free(ruta_completa);
-
-	pthread_mutex_lock(&mutex_lista_procesos);
-	list_add(lista_procesos, nuevo_pcb);
-	pthread_mutex_unlock(&mutex_lista_procesos);
-}
-
-void recibir_operaciones_ks(int conexion)
-{
-	while (1)
-	{
-		int cod_op = recibir_operacion(conexion);
-		switch (cod_op)
-		{
-		case CREAR_PROCESO:
-			t_list *paquete = recibir_paquete(conexion);
-
-			int *puntero_pid = list_get(paquete, 0);
-			int pid = *puntero_pid;
-			char *nombre_archivo = list_get(paquete, 1);
-
-			list_destroy_and_destroy_elements(paquete, free);
-			inicializar_nuevo_proceso(pid, nombre_archivo);
-
-			break;
-		case -1:
-			log_error(logger, "KERNEL SCHEDULER desconectado");
-			return;
-		default:
-			break;
-		}
-	}
-}
-
-void *atender_cpu(void *conexion)
-{
-	int conex_cpu = *(int*) conexion;
-
-	t_list *datos_cpu = recibir_paquete(conex_cpu);
-
-	int *puntero_id = list_get(datos_cpu, 0);
-	int id = *puntero_id;
-
-	conexion_cpu *cpu;
-	cpu->conexion = conexion;
-	cpu->id = id;
-
-	list_add(lista_conexiones_cpu, cpu);
-
-	log_info(logger, "## CPU %d Conectada", id);
-
-	recibir_operaciones_cpu(conex_cpu);
-
-	list_destroy_and_destroy_elements(datos_cpu, free);
-}
-
-void *atenderMemoryStick(void *conexion)
-{
-	int conex_ms = *(int*) conexion;
-
-	t_list *datos_memory_stick = recibir_paquete(conex_ms);
-
-	int *puntero_tamanio = list_get(datos_memory_stick, 0);
-	int tamanio = *puntero_tamanio;
-
-	conexion_ms *ms;
-	ms->conexion = conexion;
-	ms->direccion_memoria = NULL; // A completar
-
-	list_add(lista_conexiones_ms, ms);
-
-	log_info(logger, "## Memory Stick de %d bytes Conectada", tamanio);
-
-	list_destroy_and_destroy_elements(datos_memory_stick, free);
-}
-
-void *atenderSwap(void *conexion)
-{
-	conexion_swap = *(int*) conexion;
-
-	t_list *datos_swap = recibir_paquete(conexion_swap);
-
-	int *puntero_tamanio_bloque = list_get(datos_swap, 0);
-	int tamanio_bloque = *puntero_tamanio_bloque;
-	log_debug(logger, "Tamanio bloque del swap: %d", tamanio_bloque);
-
-	int *puntero_tamanio_total = list_get(datos_swap, 1);
-	int tamanio_total = *puntero_tamanio_total;
-	log_debug(logger, "Tamanio total del swap: %d", tamanio_total);
-
-	list_destroy_and_destroy_elements(datos_swap, free);
-}
-
-void *atenderKernelScheduler(void *conexion)
-{
-	conexion_ks = *(int*) conexion;
-
-	t_list *datos_kernel_scheduler = recibir_paquete(conexion_ks);
-
-	int *puntero_pid0 = list_get(datos_kernel_scheduler, 0);
-	int pid0 = *puntero_pid0;
-	log_debug(logger, "Recibi el pid0: %d", pid0);
-
-	recibir_operaciones_ks(conexion_ks);
-
-	list_destroy_and_destroy_elements(datos_kernel_scheduler, free);
-}
-
-void esperar_conexiones(int server_fd)
-{
-	while (1)
-	{
-
-		int conexion = accept(server_fd, NULL, NULL);
-
-		int cod_op = recibir_operacion(conexion);
-
-		pthread_t hilo;
-
-		switch (cod_op)
-		{
-		case HANDSHAKE_CPU:
-			pthread_create(&hilo, NULL, atender_cpu, &conexion);
-			pthread_detach(hilo);
-			break;
-		case HANDSHAKE_MEMORY_STICK:
-			pthread_create(&hilo, NULL, atenderMemoryStick, &conexion);
-			pthread_detach(hilo);
-			break;
-		case HANDSHAKE_SWAP:
-			pthread_create(&hilo, NULL, atenderSwap, &conexion);
-			pthread_detach(hilo);
-			break;
-		case HANDSHAKE_KERNEL_SCHEDULER:
-			log_info(logger, "## Kernel Scheduler Conectado - FD del socket: %d", conexion);
-			pthread_create(&hilo, NULL, atenderKernelScheduler, &conexion);
-			pthread_detach(hilo);
-			break;
-		default:
-			log_error(logger, "No recibi un handshake");
-			return;
-		}
-	}
-}
-
