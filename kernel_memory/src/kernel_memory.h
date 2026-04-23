@@ -1,6 +1,6 @@
 #include "../../utils/src/utils/hello.h"
 
-t_list *lista_sockets;
+t_list *lista_conexiones;
 t_list *lista_procesos;
 char *scripts_basepath;
 t_config *config;
@@ -23,7 +23,7 @@ typedef struct
 {
 	int conexion;
 	modulo_code modulo;
-	int id;
+	void *identificador;
 } conexion_modulo;
 
 
