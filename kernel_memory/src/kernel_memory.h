@@ -1,6 +1,9 @@
 #include "../../utils/src/utils/hello.h"
 
-t_list *lista_conexiones;
+t_list *lista_conexiones_cpu;
+t_list *lista_conexiones_ms;
+int conexion_ks;
+int conexion_swap;
 t_list *lista_procesos;
 char *scripts_basepath;
 t_config *config;
@@ -22,10 +25,14 @@ typedef struct
 typedef struct
 {
 	int conexion;
-	modulo_code modulo;
-	void *identificador;
-} conexion_modulo;
+	int id;
+} conexion_cpu;
 
+typedef struct
+{
+	int conexion;
+	char *direccion_memoria;
+} conexion_ms;
 
 t_pcb *buscar_proceso(int pid);
 void recibir_operaciones_cpu(int conexion);
