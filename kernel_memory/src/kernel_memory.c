@@ -11,7 +11,7 @@ int main(int argc, char *argv[])
 
 	char *puerto;
 	char *archivo_config = argv[1];
-	lista_sockets = list_create();
+	lista_conexiones = list_create();
 	lista_procesos = list_create();
 	config = procesar_config(archivo_config);
 	t_log_level log_level = procesar_log_level(config);
@@ -167,16 +167,21 @@ void recibir_operaciones_ks(int conexion)
 	}
 }
 
-void *atender_cpu(void *arg)
+void *atender_cpu(void *conexion)
 {
-	int conexion = (int)(intptr_t)arg;
-
-	list_add(lista_sockets, (void *)(intptr_t)conexion);
+	int conexion = *(int*) conexion;
 
 	t_list *datos_cpu = recibir_paquete(conexion);
 
 	int *puntero_id = list_get(datos_cpu, 0);
 	int id = *puntero_id;
+
+	conexion_modulo *modulo;
+	modulo->conexion = conexion;
+	modulo->identificador = &id;
+	modulo->modulo = CPU;
+
+	list_add(lista_conexiones, modulo);
 
 	log_info(logger, "## CPU %d Conectada", id);
 
@@ -185,23 +190,37 @@ void *atender_cpu(void *arg)
 	list_destroy_and_destroy_elements(datos_cpu, free);
 }
 
-void *atenderMemoryStick(void *arg)
+void *atenderMemoryStick(void *conexion)
 {
-	int conexion = (int)(intptr_t)arg;
+	int conexion = *(int*) conexion;
 
 	t_list *datos_memory_stick = recibir_paquete(conexion);
 
 	int *puntero_tamanio = list_get(datos_memory_stick, 0);
 	int tamanio = *puntero_tamanio;
 
+	conexion_modulo *modulo;
+	modulo->conexion = conexion;
+	modulo->identificador = NULL; // A completar
+	modulo->modulo = MEMORY_STICK;
+
+	list_add(lista_conexiones, modulo);
+
 	log_info(logger, "## Memory Stick de %d bytes Conectada", tamanio);
 
 	list_destroy_and_destroy_elements(datos_memory_stick, free);
 }
 
-void *atenderSwap(void *arg)
+void *atenderSwap(void *conexion)
 {
-	int conexion = (int)(intptr_t)arg;
+	int conexion = *(int*) conexion;
+
+	conexion_modulo *modulo;
+	modulo->conexion = conexion;
+	modulo->identificador = NULL;
+	modulo->modulo = SWAP;
+
+	list_add(lista_conexiones, modulo);
 
 	t_list *datos_swap = recibir_paquete(conexion);
 
@@ -216,9 +235,16 @@ void *atenderSwap(void *arg)
 	list_destroy_and_destroy_elements(datos_swap, free);
 }
 
-void *atenderKernelScheduler(void *arg)
+void *atenderKernelScheduler(void *conexion)
 {
-	int conexion = (int)(intptr_t)arg;
+	int conexion = *(int*) conexion;
+
+	conexion_modulo *modulo;
+	modulo->conexion = conexion;
+	modulo->identificador = NULL;
+	modulo->modulo = KERNEL_SCHEDULER;
+
+	list_add(lista_conexiones, modulo);
 
 	t_list *datos_kernel_scheduler = recibir_paquete(conexion);
 
@@ -245,20 +271,20 @@ void esperar_conexiones(int server_fd)
 		switch (cod_op)
 		{
 		case HANDSHAKE_CPU:
-			pthread_create(&hilo, NULL, atender_cpu, (void *)(intptr_t)conexion);
+			pthread_create(&hilo, NULL, atender_cpu, &conexion);
 			pthread_detach(hilo);
 			break;
 		case HANDSHAKE_MEMORY_STICK:
-			pthread_create(&hilo, NULL, atenderMemoryStick, (void *)(intptr_t)conexion);
+			pthread_create(&hilo, NULL, atenderMemoryStick, &conexion);
 			pthread_detach(hilo);
 			break;
 		case HANDSHAKE_SWAP:
-			pthread_create(&hilo, NULL, atenderSwap, (void *)(intptr_t)conexion);
+			pthread_create(&hilo, NULL, atenderSwap, &conexion);
 			pthread_detach(hilo);
 			break;
 		case HANDSHAKE_KERNEL_SCHEDULER:
 			log_info(logger, "## Kernel Scheduler Conectado - FD del socket: %d", conexion);
-			pthread_create(&hilo, NULL, atenderKernelScheduler, (void *)(intptr_t)conexion);
+			pthread_create(&hilo, NULL, atenderKernelScheduler, &conexion);
 			pthread_detach(hilo);
 			break;
 		default:
