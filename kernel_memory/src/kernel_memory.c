@@ -1,23 +1,34 @@
 // KERNEL MEMORY - golsho y shirly
 
-#include "../../utils/src/utils/hello.h"
+#include "kernel_memory.h"
 
-t_list *lista_sockets;
-t_list *lista_procesos;
-char *scripts_basepath;
-t_config *config;
+int main(int argc, char *argv[])
+{
 
-typedef struct
-{
-	t_list *segmentos;
-	t_registros registros;
-} t_contexto_ejecucion;
-typedef struct
-{
-	int pid;
-	t_contexto_ejecucion contexto;
-	t_list *instrucciones;
-} t_pcb;
+	error_argumentos(argc, 1);
+
+	pthread_mutex_init(&mutex_lista_procesos, NULL);
+
+	char *puerto;
+	char *archivo_config = argv[1];
+	lista_sockets = list_create();
+	lista_procesos = list_create();
+	config = procesar_config(archivo_config);
+	t_log_level log_level = procesar_log_level(config);
+
+	logger = iniciar_logger("kernel_memory.log", "KERNEL_MEMORY", log_level);
+
+	puerto = procesar_puerto(config);
+	scripts_basepath = config_get_string_value(config, "SCRIPTS_BASEPATH");
+
+	int server_fd = iniciar_servidor(puerto);
+
+	esperar_conexiones(server_fd);
+
+	// guardar contextos
+
+	return 0;
+}
 
 t_pcb *buscar_proceso(int pid)
 {
@@ -92,6 +103,7 @@ t_list *cargar_instrucciones(char *ruta_completa)
 	fclose(archivo);
 	return instrucciones;
 }
+
 void inicializar_registros(t_pcb *nuevo_pcb)
 {
 	nuevo_pcb->contexto.registros.pc = 0;
@@ -123,9 +135,9 @@ void inicializar_nuevo_proceso(int pid_recibido, char *nombre_archivo)
 
 	free(ruta_completa);
 
-	// pthread_mutex_lock(&mutex_lista_procesos);
+	pthread_mutex_lock(&mutex_lista_procesos);
 	list_add(lista_procesos, nuevo_pcb);
-	// pthread_mutex_unlock(&mutex_lista_procesos);
+	pthread_mutex_unlock(&mutex_lista_procesos);
 }
 
 void recibir_operaciones_ks(int conexion)
@@ -155,9 +167,11 @@ void recibir_operaciones_ks(int conexion)
 	}
 }
 
-void *atenderCpu(void *arg)
+void *atender_cpu(void *arg)
 {
 	int conexion = (int)(intptr_t)arg;
+
+	list_add(lista_sockets, (void *)(intptr_t)conexion);
 
 	t_list *datos_cpu = recibir_paquete(conexion);
 
@@ -170,6 +184,7 @@ void *atenderCpu(void *arg)
 
 	list_destroy_and_destroy_elements(datos_cpu, free);
 }
+
 void *atenderMemoryStick(void *arg)
 {
 	int conexion = (int)(intptr_t)arg;
@@ -183,6 +198,7 @@ void *atenderMemoryStick(void *arg)
 
 	list_destroy_and_destroy_elements(datos_memory_stick, free);
 }
+
 void *atenderSwap(void *arg)
 {
 	int conexion = (int)(intptr_t)arg;
@@ -199,6 +215,7 @@ void *atenderSwap(void *arg)
 
 	list_destroy_and_destroy_elements(datos_swap, free);
 }
+
 void *atenderKernelScheduler(void *arg)
 {
 	int conexion = (int)(intptr_t)arg;
@@ -214,14 +231,12 @@ void *atenderKernelScheduler(void *arg)
 	list_destroy_and_destroy_elements(datos_kernel_scheduler, free);
 }
 
-void esperarConexiones(int server_fd)
+void esperar_conexiones(int server_fd)
 {
-	while (true)
+	while (1)
 	{
 
 		int conexion = accept(server_fd, NULL, NULL);
-
-		list_add(lista_sockets, (void *)(intptr_t)conexion);
 
 		int cod_op = recibir_operacion(conexion);
 
@@ -230,7 +245,7 @@ void esperarConexiones(int server_fd)
 		switch (cod_op)
 		{
 		case HANDSHAKE_CPU:
-			pthread_create(&hilo, NULL, atenderCpu, (void *)(intptr_t)conexion);
+			pthread_create(&hilo, NULL, atender_cpu, (void *)(intptr_t)conexion);
 			pthread_detach(hilo);
 			break;
 		case HANDSHAKE_MEMORY_STICK:
@@ -253,28 +268,3 @@ void esperarConexiones(int server_fd)
 	}
 }
 
-int main(int argc, char *argv[])
-{
-
-	error_argumentos(argc, 1);
-
-	char *puerto;
-	char *archivo_config = argv[1];
-	lista_sockets = list_create();
-	lista_procesos = list_create();
-	config = procesar_config(archivo_config);
-	t_log_level log_level = procesar_log_level(config);
-
-	logger = iniciar_logger("kernel_memory.log", "KERNEL_MEMORY", log_level);
-
-	puerto = procesar_puerto(config);
-	scripts_basepath = config_get_string_value(config, "SCRIPTS_BASEPATH");
-
-	int server_fd = iniciar_servidor(puerto);
-
-	esperarConexiones(server_fd);
-
-	// guardar contextos
-
-	return 0;
-}

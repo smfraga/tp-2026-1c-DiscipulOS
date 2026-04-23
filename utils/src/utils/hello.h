@@ -134,7 +134,7 @@ void agregar_a_paquete(t_paquete *paquete, void *valor, int tamanio);
 void enviar_paquete(t_paquete *paquete, int socket_cliente);
 void eliminar_paquete(t_paquete *paquete);
 void liberar_conexion(int socket_cliente);
-int conectarConModulo(char *configIp, char *configPuerto, t_config *config);
+int conectar_con_modulo(char *configIp, char *configPuerto, t_config *config);
 
 /*-------------------------------- FUNCIONES EXTRA ----------------------------------*/
 

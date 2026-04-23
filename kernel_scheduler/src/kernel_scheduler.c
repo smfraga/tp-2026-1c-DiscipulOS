@@ -1,63 +1,6 @@
 // KERNEL SCHEDULER - tiago e ilo
 
-#include "../../utils/src/utils/hello.h"
-
-t_list *lista_sockets;
-
-void *atenderCpu(void* arg)
-{
-	int socket_cliente = (int)(intptr_t)arg;
-	
-	t_list* datos_cpu  = recibir_paquete(socket_cliente);
-
-	int* puntero_id = list_get(datos_cpu, 0);
-	int id = *puntero_id;
-	
-	log_info(logger, "## CPU %d Conectada", id);
-
-	list_destroy_and_destroy_elements(datos_cpu, free);	
-}
-void *atenderIo(void* arg)
-{
-	int socket_cliente = (int)(intptr_t)arg;
-}
-
-void esperarConexiones(int server_fd)
-{
-	while (true)
-	{
-
-		int socket_cliente = accept(server_fd, NULL, NULL);
-
-		list_add(lista_sockets, (void *)(intptr_t)socket_cliente);
-
-		int cod_op = recibir_operacion(socket_cliente);
-
-		pthread_t hilo;
-
-		switch (cod_op)
-		{
-		case HANDSHAKE_CPU:
-			pthread_create(&hilo, NULL, atenderCpu, (void *)(intptr_t)socket_cliente);
-            pthread_detach(hilo);
-			break;
-		case HANDSHAKE_IO:
-			pthread_create(&hilo, NULL, atenderIo, (void *)(intptr_t)socket_cliente);
-            pthread_detach(hilo);
-			break;
-		default:
-			log_error(logger, "No recibi un handshake");
-			return;
-		}
-	}
-}
-
-void handshake(int pid0, int conexion) {
-	t_paquete *paquete = crear_paquete(HANDSHAKE_KERNEL_SCHEDULER);
-	agregar_a_paquete(paquete, &pid0, sizeof(int));
-    enviar_paquete(paquete, conexion);
-    eliminar_paquete(paquete);
-}
+#include "kernel_scheduler.h"
 
 int main(int argc, char *argv[]) {
 
@@ -78,16 +21,74 @@ int main(int argc, char *argv[]) {
 
 	int server_fd = iniciar_servidor(puerto);
 
-    int conexion_kernel_memory = conectarConModulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config); // CONEXION COMO CLIENTE
+    int conexion_kernel_memory = conectar_con_modulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config); // CONEXION COMO CLIENTE
 	log_info(logger, "## Conectado a Kernel Memory");
 
 	handshake(pid0, conexion_kernel_memory);
 
     liberar_conexion(conexion_kernel_memory);
 
-	esperarConexiones(server_fd);
+	esperar_conexiones(server_fd);
     log_destroy(logger);
     config_destroy(config);
 
 	return 0;
 }
+
+void *atender_cpu(void* arg)
+{
+	int socket_cliente = (int)(intptr_t)arg;
+	
+	t_list* datos_cpu  = recibir_paquete(socket_cliente);
+
+	int* puntero_id = list_get(datos_cpu, 0);
+	int id = *puntero_id;
+	
+	log_info(logger, "## CPU %d Conectada", id);
+
+	list_destroy_and_destroy_elements(datos_cpu, free);	
+}
+
+void *atender_io(void* arg)
+{
+	int socket_cliente = (int)(intptr_t)arg;
+}
+
+void esperar_conexiones(int server_fd)
+{
+	while (true)
+	{
+
+		int socket_cliente = accept(server_fd, NULL, NULL);
+
+		list_add(lista_sockets, (void *)(intptr_t)socket_cliente);
+
+		int cod_op = recibir_operacion(socket_cliente);
+
+		pthread_t hilo;
+
+		switch (cod_op)
+		{
+		case HANDSHAKE_CPU:
+			pthread_create(&hilo, NULL, atender_cpu, (void *)(intptr_t)socket_cliente);
+            pthread_detach(hilo);
+			break;
+		case HANDSHAKE_IO:
+			pthread_create(&hilo, NULL, atender_io, (void *)(intptr_t)socket_cliente);
+            pthread_detach(hilo);
+			break;
+		default:
+			log_error(logger, "No recibi un handshake");
+			return;
+		}
+	}
+}
+
+void handshake(int pid0, int conexion) 
+{
+	t_paquete *paquete = crear_paquete(HANDSHAKE_KERNEL_SCHEDULER);
+	agregar_a_paquete(paquete, &pid0, sizeof(int));
+    enviar_paquete(paquete, conexion);
+    eliminar_paquete(paquete);
+}
+

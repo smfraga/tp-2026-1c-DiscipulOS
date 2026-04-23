@@ -1,16 +1,83 @@
 // CPU - fragui
 
-#include "../../utils/src/utils/hello.h"
+#include "cpu.h"
 
-t_registros registros;
 
-void handshake(int id, int conexion) {
+int main(int argc, char* argv[]) {
+
+	error_argumentos(argc, 2);
+
+	t_config* config;
+	char *archivo_config = argv[1];
+	int id = atoi(argv[2]);
+
+	config = procesar_config(archivo_config);
+	t_log_level log_level = procesar_log_level(config);
+
+	// cada CPU tiene su propio archivo log independiente
+	char *archivo_log = string_from_format("cpu%d.log", id);
+	char *nombre_modulo = string_from_format("CPU%d", id);
+
+	logger = iniciar_logger(archivo_log, nombre_modulo, log_level);
+	free(archivo_log);
+	free(nombre_modulo);
+
+	int conexion_kernel_memory = conectar_con_modulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config);
+	int conexion_kernel_scheduler = conectar_con_modulo("IP_KERNEL_SCHEDULER", "PUERTO_KERNEL_SCHEDULER", config);
+	int conexion_memory_stick = conectar_con_modulo("IP_MEMORY_STICK", "PUERTO_MEMORY_STICK", config);
+	log_debug(logger, "CPU %d conectada y esperando", id);
+
+	handshake(id, conexion_kernel_memory);
+	handshake(id, conexion_kernel_scheduler);
+	handshake(id, conexion_memory_stick);
+	
+	log_debug(logger, "Esperando a recibir ordenes para ejecutar procesos...");
+
+	while(1) {
+		int cod_op = recibir_operacion(conexion_kernel_scheduler);
+
+        switch (cod_op) {
+            case EJECUTAR_PROCESO:
+				// se recibe el PID del proceso que el Kernel Scheduler pretende ejecutar con su planificacion
+                t_list* paquete_pid = recibir_paquete(conexion_kernel_scheduler);
+                int pid = *(int*)list_get(paquete_pid, 0);
+                list_destroy_and_destroy_elements(paquete_pid, free);
+
+                log_debug(logger, "Orden recibida: Ejecutar PID %d", pid);
+				// se solicita al Kernel Memory el contexto de ejecucion del proceso a ejecutar en base al PID recibido
+                solicitar_contexto_ejecucion(pid, conexion_kernel_memory);
+				// se realiza la ejecucion del ciclo de instruccion al obtener el contexto de ejecucion
+				ejecutar_ciclo_instruccion(pid, conexion_kernel_memory, conexion_kernel_scheduler);
+	
+				break;
+			case -1:
+				log_error(logger, "Se perdió la conexión con el Kernel Scheduler.");
+                break;
+            default:
+                log_warning(logger, "Operación desconocida del Kernel Scheduler.");
+                break;
+        }
+	}
+
+	liberar_conexion(conexion_kernel_memory);
+    liberar_conexion(conexion_kernel_scheduler);
+    liberar_conexion(conexion_memory_stick);
+    log_destroy(logger);
+    config_destroy(config);
+
+    return 0;
+}
+
+void handshake(int id, int conexion) 
+{
 	t_paquete *paquete = crear_paquete(HANDSHAKE_CPU);
     agregar_a_paquete(paquete, &id, sizeof(int));
     enviar_paquete(paquete, conexion);
     eliminar_paquete(paquete);
 }
-void recibir_contexto_ejecucion(int conexion) {
+
+void recibir_contexto_ejecucion(int conexion) 
+{
 	t_list* contexto = recibir_paquete(conexion);
 	
 	registros.pc = *(uint32_t*)list_get(contexto, 0);
@@ -29,7 +96,8 @@ void recibir_contexto_ejecucion(int conexion) {
 
 }
 
-void solicitar_contexto_ejecucion(int pid, int conexion) {
+void solicitar_contexto_ejecucion(int pid, int conexion) 
+{
 	t_paquete *paquete = crear_paquete(SOLICITUD_CONTEXTO_EJECUCION);
 	agregar_a_paquete(paquete, &pid, sizeof(int));
 	enviar_paquete(paquete, conexion);
@@ -43,7 +111,8 @@ void solicitar_contexto_ejecucion(int pid, int conexion) {
 	}
 }
 
-char* etapa_fetch_instruccion(int pid, uint32_t pc, int conexion) {
+char* etapa_fetch_instruccion(int pid, uint32_t pc, int conexion) 
+{
 	log_info(logger, "## PID: %d - FETCH - Program Counter: %u", pid, pc);
 	t_paquete* paquete = crear_paquete(SOLICITUD_INSTRUCCION);
 	agregar_a_paquete(paquete, &pid, sizeof(int));
@@ -73,7 +142,8 @@ char* etapa_fetch_instruccion(int pid, uint32_t pc, int conexion) {
 	}
 }
 
-cod_instruccion filtrar_instruccion(char* operacion) {
+cod_instruccion filtrar_instruccion(char* operacion) 
+{
     if (strcmp(operacion, "NOOP") == 0) return NOOP;
     if (strcmp(operacion, "SET") == 0) return SET;
     if (strcmp(operacion, "MOV_IN") == 0) return MOV_IN;
@@ -190,69 +260,4 @@ void ejecutar_ciclo_instruccion(int pid, int conexion_kernel_memory, int conexio
 		string_array_destroy(instruccion_parseada);
 		free(instruccion);
 	}
-}
-
-int main(int argc, char* argv[]) {
-
-	error_argumentos(argc, 2);
-
-	t_config* config;
-	char *archivo_config = argv[1];
-	int id = atoi(argv[2]);
-
-	config = procesar_config(archivo_config);
-	t_log_level log_level = procesar_log_level(config);
-
-	// cada CPU tiene su propio archivo log independiente
-	char *archivo_log = string_from_format("cpu%d.log", id);
-	char *nombre_modulo = string_from_format("CPU%d", id);
-
-	logger = iniciar_logger(archivo_log, nombre_modulo, log_level);
-	free(archivo_log);
-	free(nombre_modulo);
-
-	int conexion_kernel_memory = conectarConModulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config);
-	int conexion_kernel_scheduler = conectarConModulo("IP_KERNEL_SCHEDULER", "PUERTO_KERNEL_SCHEDULER", config);
-	int conexion_memory_stick = conectarConModulo("IP_MEMORY_STICK", "PUERTO_MEMORY_STICK", config);
-	log_debug(logger, "CPU %d conectada y esperando", id);
-
-	handshake(id, conexion_kernel_memory);
-	handshake(id, conexion_kernel_scheduler);
-	handshake(id, conexion_memory_stick);
-	
-	log_debug(logger, "Esperando a recibir ordenes para ejecutar procesos...");
-
-	while(1) {
-		int cod_op = recibir_operacion(conexion_kernel_scheduler);
-
-        switch (cod_op) {
-            case EJECUTAR_PROCESO:
-				// se recibe el PID del proceso que el Kernel Scheduler pretende ejecutar con su planificacion
-                t_list* paquete_pid = recibir_paquete(conexion_kernel_scheduler);
-                int pid = *(int*)list_get(paquete_pid, 0);
-                list_destroy_and_destroy_elements(paquete_pid, free);
-
-                log_debug(logger, "Orden recibida: Ejecutar PID %d", pid);
-				// se solicita al Kernel Memory el contexto de ejecucion del proceso a ejecutar en base al PID recibido
-                solicitar_contexto_ejecucion(pid, conexion_kernel_memory);
-				// se realiza la ejecucion del ciclo de instruccion al obtener el contexto de ejecucion
-				ejecutar_ciclo_instruccion(pid, conexion_kernel_memory, conexion_kernel_scheduler);
-	
-				break;
-			case -1:
-				log_error(logger, "Se perdió la conexión con el Kernel Scheduler.");
-                break;
-            default:
-                log_warning(logger, "Operación desconocida del Kernel Scheduler.");
-                break;
-        }
-	}
-
-	liberar_conexion(conexion_kernel_memory);
-    liberar_conexion(conexion_kernel_scheduler);
-    liberar_conexion(conexion_memory_stick);
-    log_destroy(logger);
-    config_destroy(config);
-
-    return 0;
 }
