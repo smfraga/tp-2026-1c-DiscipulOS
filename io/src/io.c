@@ -1,34 +1,7 @@
 // IO - tiago e ilo
 
-#include "../../utils/src/utils/hello.h"
+#include "io.h"
 
-void handshake(int conexion) {
-    t_paquete *paquete = crear_paquete(HANDSHAKE_IO);
-    enviar_paquete(paquete, conexion);
-    eliminar_paquete(paquete);
-}
-
-typedef enum {
-    STDIN,
-    STDOUT,
-    SLEEP
-} tipo_io;
-
-tipo_io obtener_tipo_io(char* tipo_string) {
-    if (strcmp(tipo_string, "STDIN") == 0) {
-        return STDIN;
-    } 
-    else if (strcmp(tipo_string, "STDOUT") == 0) {
-        return STDOUT;
-    } 
-    else if (strcmp(tipo_string, "SLEEP") == 0) {
-        return SLEEP;
-    } 
-    else {
-        printf("No recibi un tipo de IO \n");;
-        return -1; 
-    }
-}
 
 int main(int argc, char* argv[]) {
     
@@ -45,7 +18,7 @@ int main(int argc, char* argv[]) {
 
     log_debug(logger, "Tipo de IO: %d", tipo);
 
-	int conexion_kernel_scheduler = conectarConModulo("IP_KERNEL_SCHEDULER", "PUERTO_KERNEL_SCHEDULER", config);
+	int conexion_kernel_scheduler = conectar_con_modulo("IP_KERNEL_SCHEDULER", "PUERTO_KERNEL_SCHEDULER", config);
     log_info(logger, "## Conectado a Kernel Scheduler");
 
     handshake(conexion_kernel_scheduler);
@@ -55,4 +28,26 @@ int main(int argc, char* argv[]) {
     config_destroy(config);
 
     return 0;
+}
+
+void handshake(int conexion) {
+    t_paquete *paquete = crear_paquete(HANDSHAKE_IO);
+    enviar_paquete(paquete, conexion);
+    eliminar_paquete(paquete);
+}
+
+tipo_io obtener_tipo_io(char* tipo_string) {
+    if (strcmp(tipo_string, "STDIN") == 0) {
+        return STDIN;
+    } 
+    else if (strcmp(tipo_string, "STDOUT") == 0) {
+        return STDOUT;
+    } 
+    else if (strcmp(tipo_string, "SLEEP") == 0) {
+        return SLEEP;
+    } 
+    else {
+        printf("No recibi un tipo de IO \n");;
+        return -1; 
+    }
 }

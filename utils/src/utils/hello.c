@@ -209,7 +209,7 @@ void liberar_conexion(int socket_cliente)
     close(socket_cliente);
 }
 
-int conectarConModulo(char* configIp, char* configPuerto, t_config* config) {
+int conectar_con_modulo(char* configIp, char* configPuerto, t_config* config) {
 	
 	char* ip = config_get_string_value(config,configIp);	
 	char* puerto = config_get_string_value(config,configPuerto);

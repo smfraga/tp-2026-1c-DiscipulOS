@@ -1,10 +1,46 @@
 // SWAP - golsho y shirly
 
-#include "../../utils/src/utils/hello.h"
+#include "swap.h"
 
-char *swap_path;
-int tamanio_bloque;
-int tamanio_total;
+
+int main(int argc, char *argv[]) {
+    
+    error_argumentos(argc, 1);
+
+    t_config *config;
+    char *archivo_config = argv[1];
+
+	config = procesar_config(archivo_config);
+	t_log_level log_level = procesar_log_level(config);
+
+    swap_path = config_get_string_value(config, "SWAP_FILE_PATH");
+    tamanio_bloque = config_get_int_value(config, "BLOCK_SIZE");
+    tamanio_total = config_get_int_value(config, "SWAP_FILE_SIZE");
+
+    logger = iniciar_logger("swap.log", "SWAP", log_level);
+
+    
+    int fd_swap = open(swap_path, O_CREAT | O_RDWR, 0666); // O_CREAT: lo crea si no existe. O_RDWR: lectura/escritura. 0666: permisos
+    if (fd_swap == -1) {
+        log_error(logger, "No se pudo crear el archivo SWAP físico");
+        abort();
+    }
+    ftruncate(fd_swap, tamanio_total);
+
+    int conexion_kernel_memory = conectar_con_modulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config);
+    log_info(logger, "## Conectado a Kernel Memory");
+
+    handshake(tamanio_bloque, tamanio_total, conexion_kernel_memory);
+
+    recibirOperaciones(conexion_kernel_memory);
+
+    liberar_conexion(conexion_kernel_memory);
+    log_destroy(logger);
+    config_destroy(config);
+    close(fd_swap);
+
+    return 0;
+}
 
 void handshake(int tamanio_bloque, int tamanio_total, int conexion)
 {
@@ -109,43 +145,4 @@ void recibirOperaciones(int conexion)
             break;
         }
     }
-}
-
-int main(int argc, char *argv[]) {
-    
-    error_argumentos(argc, 1);
-
-    t_config *config;
-    char *archivo_config = argv[1];
-
-	config = procesar_config(archivo_config);
-	t_log_level log_level = procesar_log_level(config);
-
-    swap_path = config_get_string_value(config, "SWAP_FILE_PATH");
-    tamanio_bloque = config_get_int_value(config, "BLOCK_SIZE");
-    tamanio_total = config_get_int_value(config, "SWAP_FILE_SIZE");
-
-    logger = iniciar_logger("swap.log", "SWAP", log_level);
-
-    
-    int fd_swap = open(swap_path, O_CREAT | O_RDWR, 0666); // O_CREAT: lo crea si no existe. O_RDWR: lectura/escritura. 0666: permisos
-    if (fd_swap == -1) {
-        log_error(logger, "No se pudo crear el archivo SWAP físico");
-        abort();
-    }
-    ftruncate(fd_swap, tamanio_total);
-
-    int conexion_kernel_memory = conectarConModulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config);
-    log_info(logger, "## Conectado a Kernel Memory");
-
-    handshake(tamanio_bloque, tamanio_total, conexion_kernel_memory);
-
-    recibirOperaciones(conexion_kernel_memory);
-
-    liberar_conexion(conexion_kernel_memory);
-    log_destroy(logger);
-    config_destroy(config);
-    close(fd_swap);
-
-    return 0;
 }
