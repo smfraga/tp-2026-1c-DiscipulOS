@@ -39,7 +39,7 @@ void esperar_conexiones(int server_fd);
 char *obtener_instruccion(int pid, uint32_t pc);
 t_contexto_ejecucion obtener_contexto_ejecucion(int pid);
 char *leer_contenido(int direccion_memoria, int tamanio);
-int obtener_espacio_memoria();
+int obtener_espacio_memoria(int espacio_memoria);
 bool escribir_contenido(int direccion_memoria, int tamanio, char *datos);
 void responder_contexto_ejecucion(int conexion);
 void responder_instruccion(int conexion);

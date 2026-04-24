@@ -207,6 +207,7 @@ char *obtener_instruccion(int pid, uint32_t pc)
 	t_list *intrucciones = proceso->instrucciones;
 	char *instruccion = list_get(intrucciones, (int)pc);
 	log_info(logger, "## PID: %d - Obtener instrucción: %d - Instrucción: %s", pid, pc, instruccion);
+	return instruccion;
 }
 
 void responder_lectura_memoria(int conexion)
@@ -421,7 +422,7 @@ void responder_espacio_memoria(int conexion)
 	int *puntero_espacio_memoria = list_get(paquete, 0);
 	int espacio_memoria = *puntero_espacio_memoria;
 
-	int mock = obtener_espacio_memoria();
+	int mock = obtener_espacio_memoria(espacio_memoria);
 
 	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_ESPACIO_MEMORIA);
 	agregar_a_paquete(nuevo_paquete, &mock, sizeof(int));
@@ -431,7 +432,7 @@ void responder_espacio_memoria(int conexion)
 	list_destroy_and_destroy_elements(paquete, free);
 }
 
-int obtener_espacio_memoria()
+int obtener_espacio_memoria(int espacio_memoria)
 {
 	return INT_MAX; // Mock
 }
