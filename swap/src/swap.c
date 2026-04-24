@@ -19,7 +19,6 @@ int main(int argc, char *argv[]) {
 
     logger = iniciar_logger("swap.log", "SWAP", log_level);
 
-    
     int fd_swap = open(swap_path, O_CREAT | O_RDWR, 0666); // O_CREAT: lo crea si no existe. O_RDWR: lectura/escritura. 0666: permisos
     if (fd_swap == -1) {
         log_error(logger, "No se pudo crear el archivo SWAP físico");
