@@ -42,28 +42,10 @@ int main(int argc, char* argv[]) {
 	log_debug(logger, "Esperando a recibir ordenes para ejecutar procesos...");
 
 	pthread_t hilo_scheduler;
-	pthread_create(&hilo_scheduler, escuchar_kernel_scheduler, &conexion_kernel_scheduler);
+	pthread_create(&hilo_scheduler, NULL, escuchar_kernel_scheduler, &conexion_kernel_scheduler);
 	pthread_detach(hilo_scheduler);
 
-	while(1) {
-		sem_wait(&sem_ejecutar);
-
-		pthread_mutex_lock(&mutex_cpu);
-		int pid = pid_a_ejecutar;
-		pid_en_ejecucion = pid;
-		interrupcion_pendiente = false;
-		pthread_mutex_unlock(&mutex_cpu);
- 
-		// se solicita al Kernel Memory el contexto de ejecucion del proceso a ejecutar en base al PID recibido
-        solicitar_contexto_ejecucion(pid, conexion_kernel_memory);
-		// se realiza la ejecucion del ciclo de instruccion al obtener el contexto de ejecucion
-		ejecutar_ciclo_instruccion(pid, conexion_kernel_memory, conexion_kernel_scheduler);
-
-		pthread_mutex_lock(&mutex_cpu);
-		pid_en_ejecucion = -1;
-		pthread_mutex_unlock(&mutex_cpu);
-	
-	}
+	recibir_operaciones_ks(conexion_kernel_scheduler, conexion_kernel_memory);
 
 	liberar_conexion(conexion_kernel_memory);
     liberar_conexion(conexion_kernel_scheduler);
@@ -87,36 +69,38 @@ void* escuchar_kernel_scheduler(void* arg) {
 
 	while(1) {
 		int cod_op = recibir_operacion(conexion);
+		int pid_recibido;
+		t_list* paquete_pid;
 		
 		switch(cod_op) {
 			case EJECUTAR_PROCESO: 
 				// se recibe el PID del proceso que el Kernel Scheduler pretende ejecutar con su planificacion
-                t_list* paquete_pid = recibir_paquete(conexion);
-                int pid = *(int*)list_get(paquete_pid, 0);
+                paquete_pid = recibir_paquete(conexion);
+                pid_recibido = *(int*)list_get(paquete_pid, 0);
                 list_destroy_and_destroy_elements(paquete_pid, free);
 
-				log_debug(logger, "Order recibida: Ejecutar PID %d", pid);
+				log_debug(logger, "Order recibida: Ejecutar PID %d", pid_recibido);
 
 				pthread_mutex_lock(&mutex_cpu);
-				pid_a_ejecutar = pid;
+				pid_a_ejecutar = pid_recibido;
 				pthread_mutex_unlock(&mutex_cpu);
 
 				sem_post(&sem_ejecutar);
 				break;
 			case INTERRUPCION:
-				t_list* paquete = recibir_paquete(conexion);
-				int pid = *(int*)list_get(paquete, 0);
-				list_destroy_and_destroy_elements(paquete, free);
+				paquete_pid = recibir_paquete(conexion);
+				pid_recibido = *(int*)list_get(paquete_pid, 0);
+				list_destroy_and_destroy_elements(paquete_pid, free);
 
 				pthread_mutex_lock(&mutex_cpu);
-				if (pid_en_ejecucion == pid) {
+				if (pid_en_ejecucion == pid_recibido) {
 					interrupcion_pendiente = true;
 				}
 				pthread_mutex_unlock(&mutex_cpu);
 				break;
 			case -1:
 				log_error(logger, "Se perdió la conexión con el Kernel Scheduler.");
-				return EXIT_FAILURE;
+				return NULL;
                 break;
             default:
                 log_warning(logger, "Operación desconocida del Kernel Scheduler.");
@@ -124,6 +108,28 @@ void* escuchar_kernel_scheduler(void* arg) {
         }		
 	}
 	return NULL;
+}
+
+void recibir_operaciones_ks(int conexion_kernel_scheduler, int conexion_kernel_memory) {
+	while(1) {
+		sem_wait(&sem_ejecutar);
+
+		pthread_mutex_lock(&mutex_cpu);
+		int pid = pid_a_ejecutar;
+		pid_en_ejecucion = pid;
+		interrupcion_pendiente = false;
+		pthread_mutex_unlock(&mutex_cpu);
+ 
+		// se solicita al Kernel Memory el contexto de ejecucion del proceso a ejecutar en base al PID recibido
+        solicitar_contexto_ejecucion(pid, conexion_kernel_memory);
+		// se realiza la ejecucion del ciclo de instruccion al obtener el contexto de ejecucion
+		ejecutar_ciclo_instruccion(pid, conexion_kernel_memory, conexion_kernel_scheduler);
+
+		pthread_mutex_lock(&mutex_cpu);
+		pid_en_ejecucion = -1;
+		pthread_mutex_unlock(&mutex_cpu);
+	
+	}
 }
 
 void recibir_contexto_ejecucion(int conexion) 
@@ -249,6 +255,8 @@ bool etapa_execute_instruccion(char** instruccion_parseada, cod_instruccion inst
 				log_info(logger, "## PID: %d  - Ejecutando: %s - %s", pid, nombre_instruccion, instruccion_parseada[1]);
 				// implementar como ejecutar la instruccion copy_mem
 				break;
+			
+			// SYScalls
 			case MUTEX_CREATE:
     		case MUTEX_LOCK:
     		case MUTEX_UNLOCK:
@@ -260,7 +268,7 @@ bool etapa_execute_instruccion(char** instruccion_parseada, cod_instruccion inst
 			case INIT_PROC:
 			case EXIT:
 				log_info(logger, "## PID: %d  - Ejecutando: %s", pid, nombre_instruccion);
-				// implementar como enviarle el contexto y la syscall al Kernel Scheduler
+				
 				seguir_ejecutando = false;
 				break;
 			case ERROR:
@@ -282,6 +290,26 @@ bool etapa_check_interruption(int pid) {
 	}
 	pthread_mutex_unlock(&mutex_cpu);
 	return hay_interrupcion;
+}
+
+void enviar_contexto_ejecucion(int pid, int conexion_kernel_memory) {
+	t_paquete* paquete = crear_paquete(ACTUALIZAR_CONTEXTO_EJECUCION);
+	agregar_a_paquete(paquete, &pid, sizeof(int));
+	agregar_a_paquete(paquete, &registros, sizeof(t_registros));
+	enviar_paquete(paquete, conexion_kernel_memory);
+	eliminar_paquete(paquete);
+
+	log_debug(logger, "Se envío el contexto de ejecución del PID %d al Kernel Memory", pid);
+
+}
+
+void devolver_pid(int pid, int conexion_kernel_scheduler, op_code motivo) {
+	t_paquete* paquete = crear_paquete(motivo);
+	agregar_a_paquete(paquete, &pid, sizeof(int));
+	enviar_paquete(paquete, conexion_kernel_scheduler);
+	eliminar_paquete(paquete);
+
+	log_debug(logger, "Se devolvió el PID %d al Kernel Scheduler por el motivo %d", pid, motivo);
 }
 
 void ejecutar_ciclo_instruccion(int pid, int conexion_kernel_memory, int conexion_kernel_scheduler) {
@@ -315,8 +343,8 @@ void ejecutar_ciclo_instruccion(int pid, int conexion_kernel_memory, int conexio
 		if(proceso_ejecutando && etapa_check_interruption(pid)) {
 			log_info(logger, "## Interrupción recibida");
 			log_debug(logger, "Interrumpiendo ejecución de PID %d", pid);
-			// enviar_contexto_ejecucion(pid, conexion_kernel_memory);
-			// devolver_proceso(pid, conexion_kernel_scheduler, INTERRUPCION);
+			enviar_contexto_ejecucion(pid, conexion_kernel_memory);
+			devolver_pid(pid, conexion_kernel_scheduler, INTERRUPCION);
 			proceso_ejecutando = false;
 
 		}
