@@ -30,6 +30,7 @@ typedef enum
     // BASICOS
     MENSAJE,
     PAQUETE,
+    INTERRUPCION,
 
     // HANDSHAKES
     HANDSHAKE_CPU,

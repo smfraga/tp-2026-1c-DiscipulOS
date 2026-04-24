@@ -93,9 +93,9 @@ void *atender_cpu(void *conexion)
 
 	log_info(logger, "## CPU %d Conectada", id);
 
-	recibir_operaciones_cpu(conex_cpu);
-
 	list_destroy_and_destroy_elements(datos_cpu, free);
+
+	recibir_operaciones_cpu(conex_cpu);
 
 	return NULL;
 }
@@ -137,8 +137,8 @@ void recibir_operaciones_cpu(int conexion)
 		case SOLICITUD_INSTRUCCION: 
 			puntero_pid = list_get(paquete, 0);
 			pid = *puntero_pid;
-			int *puntero_pc = list_get(paquete, 1);
-			int pc = *puntero_pc;
+			uint32_t *puntero_pc = (uint32_t*)list_get(paquete, 1);
+			uint32_t pc = *puntero_pc;
 
 			char *instruccion = obtener_instruccion(pid, pc);
 
@@ -216,11 +216,11 @@ t_proceso *buscar_proceso(int pid)
 	return NULL;
 }
 
-char *obtener_instruccion(int pid, int pc)
+char *obtener_instruccion(int pid, uint32_t pc)
 {
 	t_proceso *proceso = buscar_proceso(pid);
 	t_list *intrucciones = proceso->instrucciones;
-	return list_get(intrucciones, pc);
+	return list_get(intrucciones, (int)pc);
 }
 
 char *obtener_contenido(int direccion_memoria, int tamanio) {
