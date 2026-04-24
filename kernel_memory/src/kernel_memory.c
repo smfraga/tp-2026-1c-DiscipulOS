@@ -105,82 +105,27 @@ void recibir_operaciones_cpu(int conexion)
 	while (1)
 	{
 		int cod_op = recibir_operacion(conexion);
-		t_list *paquete = recibir_paquete(conexion);
-		int *puntero_pid;
-		int pid;
-		t_paquete *nuevo_paquete;
-		int *puntero_direccion_memoria;
-		int direccion_memoria;
-		int *puntero_tamanio;
-		int tamanio;
 
 		switch (cod_op)
 		{
 		case SOLICITUD_CONTEXTO_EJECUCION:
-			puntero_pid = list_get(paquete, 0);
-			pid = *puntero_pid;
-
-			list_destroy_and_destroy_elements(paquete, free);
-
-			t_contexto_ejecucion contexto = obtener_contexto_ejecucion(pid);
-
-			nuevo_paquete = crear_paquete(RESPUESTA_CONTEXTO_EJECUCION);
-			agregar_a_paquete(nuevo_paquete, &(contexto.registros), sizeof(t_registros));
-			enviar_paquete(nuevo_paquete, conexion);
-			eliminar_paquete(nuevo_paquete);
+			responder_contexto_ejecucion(conexion);
 			break;
 
 		case ACTUALIZAR_CONTEXTO_EJECUCION:
-			// actualizar el contexto que nos manda la cpu
+			actualizar_contenido_ejecucion(conexion);
 			break;
 
-		case SOLICITUD_INSTRUCCION: 
-			puntero_pid = list_get(paquete, 0);
-			pid = *puntero_pid;
-			uint32_t *puntero_pc = (uint32_t*)list_get(paquete, 1);
-			uint32_t pc = *puntero_pc;
-
-			char *instruccion = obtener_instruccion(pid, pc);
-
-			nuevo_paquete = crear_paquete(RESPUESTA_INSTRUCCION);
-			agregar_a_paquete(nuevo_paquete, instruccion, strlen(instruccion) + 1);
-			enviar_paquete(nuevo_paquete, conexion);
-
-			eliminar_paquete(nuevo_paquete);
-			list_destroy_and_destroy_elements(paquete, free);
+		case SOLICITUD_INSTRUCCION:
+			responder_instruccion(conexion);
 			break;
 
 		case SOLICITUD_LECTURA_MEMORIA:
-			puntero_direccion_memoria = list_get(paquete, 0);
-			direccion_memoria = *puntero_direccion_memoria;
-			puntero_tamanio = list_get(paquete, 1);
-			tamanio = *puntero_tamanio;
-
-			char *contenido = obtener_contenido(direccion_memoria, tamanio);
-
-			nuevo_paquete = crear_paquete(RESPUESTA_LECTURA_MEMORIA);
-			agregar_a_paquete(nuevo_paquete, contenido, tamanio);
-			enviar_paquete(nuevo_paquete, conexion);
-
-			list_destroy_and_destroy_elements(paquete, free);
-			eliminar_paquete(nuevo_paquete);
+			responder_lectura_memoria(conexion);
 			break;
 
 		case SOLICITUD_ESCRITURA_MEMORIA:
-			puntero_direccion_memoria = list_get(paquete, 0);
-			direccion_memoria = *puntero_direccion_memoria;
-			puntero_tamanio = list_get(paquete, 1);
-			tamanio = *puntero_tamanio;
-			char *datos = list_get(paquete, 2);
-
-			bool pudo_escribir = escribir_contenido(direccion_memoria, tamanio, datos);
-
-			nuevo_paquete = crear_paquete(RESPUESTA_ESCRITURA_MEMORIA);
-			agregar_a_paquete(nuevo_paquete, &pudo_escribir, sizeof(bool));
-			enviar_paquete(nuevo_paquete, conexion);
-
-			eliminar_paquete(nuevo_paquete);
-			list_destroy_and_destroy_elements(paquete, free);
+			responder_escritura_memoria(conexion);
 			break;
 
 		case -1:
@@ -193,10 +138,50 @@ void recibir_operaciones_cpu(int conexion)
 	}
 }
 
+void responder_contexto_ejecucion(int conexion)
+{
+	t_list *paquete = recibir_paquete(conexion);
+
+	int *puntero_pid = list_get(paquete, 0);
+	int pid = *puntero_pid;
+
+	list_destroy_and_destroy_elements(paquete, free);
+
+	t_contexto_ejecucion contexto = obtener_contexto_ejecucion(pid);
+
+	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_CONTEXTO_EJECUCION);
+	agregar_a_paquete(nuevo_paquete, &(contexto.registros), sizeof(t_registros));
+	enviar_paquete(nuevo_paquete, conexion);
+
+	eliminar_paquete(nuevo_paquete);
+}
+
 t_contexto_ejecucion obtener_contexto_ejecucion(int pid)
 {
 	t_proceso *proceso = buscar_proceso(pid);
 	return proceso->contexto;
+}
+
+void actualizar_contenido_ejecucion(int conexion) {
+
+}
+
+void responder_instruccion(int conexion)
+{
+	t_list *paquete = recibir_paquete(conexion);
+	int *puntero_pid = list_get(paquete, 0);
+	int pid = *puntero_pid;
+	uint32_t *puntero_pc = (uint32_t *)list_get(paquete, 1);
+	uint32_t pc = *puntero_pc;
+
+	char *instruccion = obtener_instruccion(pid, pc);
+
+	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_INSTRUCCION);
+	agregar_a_paquete(nuevo_paquete, instruccion, strlen(instruccion) + 1);
+	enviar_paquete(nuevo_paquete, conexion);
+
+	eliminar_paquete(nuevo_paquete);
+	list_destroy_and_destroy_elements(paquete, free);
 }
 
 t_proceso *buscar_proceso(int pid)
@@ -220,15 +205,55 @@ char *obtener_instruccion(int pid, uint32_t pc)
 {
 	t_proceso *proceso = buscar_proceso(pid);
 	t_list *intrucciones = proceso->instrucciones;
-	return list_get(intrucciones, (int)pc);
+	char *instruccion = list_get(intrucciones, (int)pc);
+	log_info(logger, "## PID: %d - Obtener instrucción: %d - Instrucción: %s", pid, pc, instruccion);
 }
 
-char *obtener_contenido(int direccion_memoria, int tamanio) {
+void responder_lectura_memoria(int conexion)
+{
+	t_list *paquete = recibir_paquete(conexion);
+	int *puntero_direccion_fisica = list_get(paquete, 0);
+	int direccion_fisica = *puntero_direccion_fisica;
+	int *puntero_tamanio = list_get(paquete, 1);
+	int tamanio = *puntero_tamanio;
+
+	char *contenido = leer_contenido(direccion_fisica, tamanio);
+
+	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_LECTURA_MEMORIA);
+	agregar_a_paquete(nuevo_paquete, contenido, tamanio);
+	enviar_paquete(nuevo_paquete, conexion);
+
+	list_destroy_and_destroy_elements(paquete, free);
+	eliminar_paquete(nuevo_paquete);
+}
+
+char *leer_contenido(int direccion_fisica, int tamanio)
+{
 	// obtener ms y pedir el contenido
 	return "Contenido";
 }
 
-bool escribir_contenido(int direccion_memoria, int tamanio, char *datos) {
+void responder_escritura_memoria(int conexion)
+{
+	t_list *paquete = recibir_paquete(conexion);
+	int *puntero_direccion_fisica = list_get(paquete, 0);
+	int direccion_fisica = *puntero_direccion_fisica;
+	int *puntero_tamanio = list_get(paquete, 1);
+	int tamanio = *puntero_tamanio;
+	char *datos = list_get(paquete, 2);
+
+	bool pudo_escribir = escribir_contenido(direccion_fisica, tamanio, datos);
+
+	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_ESCRITURA_MEMORIA);
+	agregar_a_paquete(nuevo_paquete, &pudo_escribir, sizeof(bool));
+	enviar_paquete(nuevo_paquete, conexion);
+
+	eliminar_paquete(nuevo_paquete);
+	list_destroy_and_destroy_elements(paquete, free);
+}
+
+bool escribir_contenido(int direccion_fisica, int tamanio, char *datos)
+{
 	// verificar si es posible
 	// si es podible, enviar mensaje a ms para q escriba y retornar true
 	// sino, retornar false
@@ -246,7 +271,7 @@ void *atender_memory_stick(void *conexion)
 
 	conexion_ms *ms = malloc(sizeof(conexion_ms));
 	ms->conexion = conex_ms;
-	ms->direccion_memoria = NULL; // A completar
+	ms->direccion_fisica = NULL; // A completar
 
 	list_add(lista_conexiones_ms, ms);
 
@@ -298,38 +323,19 @@ void recibir_operaciones_ks(int conexion)
 	while (1)
 	{
 		int cod_op = recibir_operacion(conexion);
-		t_list *paquete;
 
 		switch (cod_op)
 		{
 		case CREAR_PROCESO:
-			paquete = recibir_paquete(conexion);
-
-			int *puntero_pid = list_get(paquete, 0);
-			int pid = *puntero_pid;
-			char *nombre_archivo = list_get(paquete, 1);
-
-			inicializar_nuevo_proceso(pid, nombre_archivo);
-			list_destroy_and_destroy_elements(paquete, free);
+			crear_proceso(conexion);
 			break;
 
 		case CONSULTA_ESPACIO_MEMORIA:
-			paquete = recibir_paquete(conexion);
-
-			int *puntero_espacio_memoria = list_get(paquete, 0);
-			int espacio_memoria = *puntero_espacio_memoria;
-
-			int mock = obtener_espacio_memoria();
-
-			t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_ESPACIO_MEMORIA);
-			agregar_a_paquete(nuevo_paquete, &mock, sizeof(int));
-			enviar_paquete(nuevo_paquete, conexion);
-
-			eliminar_paquete(nuevo_paquete);
-			list_destroy_and_destroy_elements(paquete, free);
+			responder_espacio_memoria(conexion);
 			break;
+
 		case -1:
-			log_error(logger, "KERNEL SCHEDULER desconectado");
+			log_error(logger, "Kernel Scheduler se ha desconectado");
 			return;
 
 		default:
@@ -338,8 +344,13 @@ void recibir_operaciones_ks(int conexion)
 	}
 }
 
-void inicializar_nuevo_proceso(int pid_recibido, char *nombre_archivo)
+void crear_proceso(int conexion)
 {
+	t_list *paquete = recibir_paquete(conexion);
+
+	int *puntero_pid = list_get(paquete, 0);
+	int pid_recibido = *puntero_pid;
+	char *nombre_archivo = list_get(paquete, 1);
 
 	t_proceso *nuevo_pcb = malloc(sizeof(t_proceso));
 
@@ -352,11 +363,14 @@ void inicializar_nuevo_proceso(int pid_recibido, char *nombre_archivo)
 
 	nuevo_pcb->instrucciones = cargar_instrucciones(ruta_completa);
 
+	log_info(logger, "## PID: %d - Proceso Creado", pid_recibido);
+
 	pthread_mutex_lock(&mutex_lista_procesos);
 	list_add(lista_procesos, nuevo_pcb);
 	pthread_mutex_unlock(&mutex_lista_procesos);
 
 	free(ruta_completa);
+	list_destroy_and_destroy_elements(paquete, free);
 }
 
 void inicializar_contexto(t_contexto_ejecucion *contexto)
@@ -398,6 +412,23 @@ t_list *cargar_instrucciones(char *ruta_completa)
 
 	fclose(archivo);
 	return instrucciones;
+}
+
+void responder_espacio_memoria(int conexion)
+{
+	t_list *paquete = recibir_paquete(conexion);
+
+	int *puntero_espacio_memoria = list_get(paquete, 0);
+	int espacio_memoria = *puntero_espacio_memoria;
+
+	int mock = obtener_espacio_memoria();
+
+	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_ESPACIO_MEMORIA);
+	agregar_a_paquete(nuevo_paquete, &mock, sizeof(int));
+	enviar_paquete(nuevo_paquete, conexion);
+
+	eliminar_paquete(nuevo_paquete);
+	list_destroy_and_destroy_elements(paquete, free);
 }
 
 int obtener_espacio_memoria()
