@@ -19,6 +19,8 @@
 #include <stdint.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <commons/collections/queue.h>
+#include <semaphore.h>
 
 extern t_log *logger;
 

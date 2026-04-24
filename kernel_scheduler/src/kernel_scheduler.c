@@ -2,6 +2,13 @@
 
 #include "kernel_scheduler.h"
 
+t_list *lista_conexiones_cpu;
+t_list *lista_conexiones_io;
+t_queue *estado_new;
+int index_pid;
+pthread_mutex_t mutex_estado_new;
+sem_t sem_hay_en_estado_new;
+
 int main(int argc, char *argv[])
 {
 
@@ -10,11 +17,15 @@ int main(int argc, char *argv[])
 	t_config *config;
 	char *puerto;
 	char *archivo_config = argv[1];
-	lista_conexiones = list_create();
+	lista_conexiones_cpu = list_create();
+	lista_conexiones_io = list_create();
 	char *path_incial = argv[2];
-	index_pid = 1;
+	index_pid = 1; // contador para el id de procesos.
 	config = procesar_config(archivo_config);
 	t_log_level log_level = procesar_log_level(config);
+	estado_new = queue_create();
+	pthread_mutex_init(&mutex_estado_new, NULL);
+	sem_init(&sem_hay_en_estado_new, 0, 0);
 
 	logger = iniciar_logger("kernel_scheduler.log", "KERNEL_SCHEDULER", log_level);
 
@@ -29,7 +40,15 @@ int main(int argc, char *argv[])
 
 	liberar_conexion(conexion_kernel_memory);
 
+	// 2 hilos de planificadores
+
 	esperar_conexiones(server_fd);
+
+	queue_destroy_and_destroy_elements(estado_new, free);
+	sem_destroy(&sem_hay_en_estado_new);
+	pthread_mutex_destroy(&mutex_estado_new);
+	list_destroy_and_destroy_elements(lista_conexiones_cpu, free);
+	list_destroy_and_destroy_elements(lista_conexiones_io, free);
 	log_destroy(logger);
 	config_destroy(config);
 
@@ -38,16 +57,22 @@ int main(int argc, char *argv[])
 
 void *atender_cpu(void *conexion)
 {
-	int conexion_cpu = *(int *)conexion;
+	int conex_cpu = *(int *)conexion;
 
-	t_list *datos_cpu = recibir_paquete(conexion_cpu);
+	t_list *datos_cpu = recibir_paquete(conex_cpu);
 
 	int *puntero_id = list_get(datos_cpu, 0);
 	int id = *puntero_id;
 
+	conexion_cpu *cpu = malloc(sizeof(conexion_cpu));
+	cpu->conexion = conex_cpu;
+	cpu->id = id;
+
 	log_info(logger, "## CPU %d Conectada", id);
 
-	recibir_operaciones_cpu(conexion_cpu, id);
+	list_add(lista_conexiones_cpu, cpu);
+
+	recibir_operaciones_cpu(conex_cpu, id);
 
 	list_destroy_and_destroy_elements(datos_cpu, free);
 }
@@ -55,6 +80,8 @@ void *atender_cpu(void *conexion)
 void *atender_io(void *conexion)
 {
 	int conexion_io = *(int *)conexion;
+
+	list_add(lista_conexiones_io, &conexion_io); // ver q poner dsp
 }
 
 void esperar_conexiones(int server_fd)
@@ -62,9 +89,8 @@ void esperar_conexiones(int server_fd)
 	while (true)
 	{
 
-		int conexion = accept(server_fd, NULL, NULL);
-
-		//	list_add(lista_conexiones, *(int*) conexion);
+		int *conexion = malloc(sizeof(int));
+		*conexion = accept(server_fd, NULL, NULL);
 
 		int cod_op = recibir_operacion(conexion);
 
@@ -95,17 +121,24 @@ void handshake(int pid0, int conexion)
 	eliminar_paquete(paquete);
 }
 
-t_proceso* crear_proceso(nombre_archivo, prioridad)
+void crear_proceso(char *nombre_archivo, int prioridad)
 {
-	t_proceso* proceso;
+	t_proceso *proceso = malloc(sizeof(t_proceso));
+
 	proceso->pid = index_pid;
-	proceso->path = nombre_archivo;
-	proceso->prioridad;
+	proceso->path = string_duplicate(nombre_archivo);
+	proceso->prioridad = prioridad;
 	proceso->estado = NEW;
 
-	index_pid++;
+	pthread_mutex_lock(&mutex_estado_new);
 
-	return proceso;
+	index_pid++;
+	
+	queue_push(estado_new, proceso);
+
+	pthread_mutex_unlock(&mutex_estado_new);
+
+	sem_post(&sem_hay_en_estado_new);
 }
 
 void recibir_operaciones_cpu(int conexion, int id_cpu)
@@ -113,17 +146,21 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 	while (1)
 	{
 		int cod_op = recibir_operacion(conexion);
-
+		t_list *paquete;
+		char *nombre_archivo;
+		int prioridad;
+		t_proceso *proceso;
 		switch (cod_op)
 		{
 		case CREAR_PROCESO:
-			t_list *paquete = recibir_paquete(conexion);
+			paquete = recibir_paquete(conexion);
 
-			char *nombre_archivo = (char *)list_get(paquete, 0);
-			int prioridad = *(int *)list_get(paquete, 1);
+			nombre_archivo = (char *)list_get(paquete, 0);
+			prioridad = *(int *)list_get(paquete, 1);
 
-			t_proceso* proceso = crear_proceso(nombre_archivo, prioridad);
+			crear_proceso(nombre_archivo, prioridad);
 
+			list_destroy_and_destroy_elements(paquete, free);
 			break;
 		case -1:
 			log_error(logger, "CPU %d desconectado", id_cpu);

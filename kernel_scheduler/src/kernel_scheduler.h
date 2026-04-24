@@ -1,8 +1,17 @@
 #include "../../utils/src/utils/hello.h"
 
-t_list *lista_conexiones;
-t_list *lista_procesos;
-int index_pid;
+extern t_list *lista_conexiones_cpu;
+extern t_list *lista_conexiones_io;
+extern t_list *lista_procesos;
+extern int index_pid;
+extern sem_t sem_hay_en_estado_new;
+extern pthread_mutex_t mutex_lista_procesos;
+
+typedef struct
+{
+	int conexion;
+	int id;
+} conexion_cpu;
 
 typedef enum
 {
