@@ -90,8 +90,8 @@ t_list *recibir_paquete(int socket_cliente)
     return valores;
 }
 
-int procesar_puerto(t_config* config) {
-    int puerto = config_get_string_value(config, "PUERTO_SERVIDOR");
+char* procesar_puerto(t_config* config) {
+    char* puerto = config_get_string_value(config, "PUERTO_SERVIDOR");
     if (puerto == NULL)
     {
 	    log_error(logger, "Falta el puerto del servidor en el config");
