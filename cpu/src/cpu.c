@@ -2,12 +2,6 @@
 
 #include "cpu.h"
 
-sem_t sem_ejecutar;
-pthread_mutex_t mutex_cpu;
-int pid_a_ejecutar = -1;
-int pid_en_ejecucion = -1;
-bool interrupcion_pendiente = false;
-
 int main(int argc, char* argv[]) {
 
 	error_argumentos(argc, 2);
@@ -39,32 +33,16 @@ int main(int argc, char* argv[]) {
 	handshake(id, conexion_kernel_scheduler);
 	handshake(id, conexion_memory_stick);
 	
-	log_debug(logger, "Esperando a recibir ordenes para ejecutar procesos...");
 
 	pthread_t hilo_scheduler;
-	pthread_create(&hilo_scheduler, escuchar_kernel_scheduler, &conexion_kernel_scheduler);
+	pthread_create(&hilo_scheduler, NULL, escuchar_kernel_scheduler, &conexion_kernel_scheduler);
 	pthread_detach(hilo_scheduler);
 
-	while(1) {
-		sem_wait(&sem_ejecutar);
+	informar_disponibilidad_cpu(conexion_kernel_scheduler, id);
+	ciclo_principal(conexion_kernel_scheduler, conexion_kernel_memory, id);
 
-		pthread_mutex_lock(&mutex_cpu);
-		int pid = pid_a_ejecutar;
-		pid_en_ejecucion = pid;
-		interrupcion_pendiente = false;
-		pthread_mutex_unlock(&mutex_cpu);
- 
-		// se solicita al Kernel Memory el contexto de ejecucion del proceso a ejecutar en base al PID recibido
-        solicitar_contexto_ejecucion(pid, conexion_kernel_memory);
-		// se realiza la ejecucion del ciclo de instruccion al obtener el contexto de ejecucion
-		ejecutar_ciclo_instruccion(pid, conexion_kernel_memory, conexion_kernel_scheduler);
-
-		pthread_mutex_lock(&mutex_cpu);
-		pid_en_ejecucion = -1;
-		pthread_mutex_unlock(&mutex_cpu);
-	
-	}
-
+	sem_destroy(&sem_ejecutar);
+    pthread_mutex_destroy(&mutex_cpu);
 	liberar_conexion(conexion_kernel_memory);
     liberar_conexion(conexion_kernel_scheduler);
     liberar_conexion(conexion_memory_stick);
@@ -82,42 +60,63 @@ void handshake(int id, int conexion)
     eliminar_paquete(paquete);
 }
 
+void informar_disponibilidad_cpu(int conexion_kernel_scheduler, int id) {
+	t_paquete* paquete = crear_paquete(CPU_DISPONIBLE);
+	agregar_a_paquete(paquete, &id, sizeof(int));
+	enviar_paquete(paquete, conexion_kernel_scheduler);
+	eliminar_paquete(paquete);
+
+	log_debug(logger, "CPU %d esperando a recibir órdenes para ejecutar procesos...", id);
+}
+
 void* escuchar_kernel_scheduler(void* arg) {
 	int conexion = *(int*)arg;
 
 	while(1) {
 		int cod_op = recibir_operacion(conexion);
+		int pid_recibido;
+		t_list* paquete_pid;
+		t_list* paquete_interrupcion;
+		// t_motivo_desalojo motivo_desalojo;
 		
 		switch(cod_op) {
 			case EJECUTAR_PROCESO: 
 				// se recibe el PID del proceso que el Kernel Scheduler pretende ejecutar con su planificacion
-                t_list* paquete_pid = recibir_paquete(conexion);
-                int pid = *(int*)list_get(paquete_pid, 0);
+                paquete_pid = recibir_paquete(conexion);
+                pid_recibido = *(int*)list_get(paquete_pid, 0);
                 list_destroy_and_destroy_elements(paquete_pid, free);
 
-				log_debug(logger, "Order recibida: Ejecutar PID %d", pid);
+				log_debug(logger, "Orden recibida: Ejecutar PID %d", pid_recibido);
 
 				pthread_mutex_lock(&mutex_cpu);
-				pid_a_ejecutar = pid;
+				pid_a_ejecutar = pid_recibido;
 				pthread_mutex_unlock(&mutex_cpu);
 
 				sem_post(&sem_ejecutar);
 				break;
 			case INTERRUPCION:
-				t_list* paquete = recibir_paquete(conexion);
-				int pid = *(int*)list_get(paquete, 0);
-				list_destroy_and_destroy_elements(paquete, free);
+				paquete_interrupcion = recibir_paquete(conexion);
+				pid_recibido = *(int*)list_get(paquete_interrupcion, 0);
+				// motivo_desalojo = *(t_motivo_desalojo*)list_get(paquete_interrupcion, 1);
 
 				pthread_mutex_lock(&mutex_cpu);
-				if (pid_en_ejecucion == pid) {
+				if (pid_en_ejecucion == pid_recibido) {
 					interrupcion_pendiente = true;
+					// motivo_actual_desalojo = motivo_desalojo;
 				}
 				pthread_mutex_unlock(&mutex_cpu);
+
+				list_destroy_and_destroy_elements(paquete_interrupcion, free);
 				break;
 			case -1:
+			case 0:
 				log_error(logger, "Se perdió la conexión con el Kernel Scheduler.");
-				return EXIT_FAILURE;
-                break;
+				pthread_mutex_lock(&mutex_cpu);
+				cpu_activa = false;
+				pthread_mutex_unlock(&mutex_cpu);
+
+				sem_post(&sem_ejecutar);
+				return NULL;
             default:
                 log_warning(logger, "Operación desconocida del Kernel Scheduler.");
                 break;
@@ -149,6 +148,7 @@ void solicitar_contexto_ejecucion(int pid, int conexion)
 	int cod_op = recibir_operacion(conexion);
 	if (cod_op == RESPUESTA_CONTEXTO_EJECUCION) {
 		recibir_contexto_ejecucion(conexion);
+		log_debug(logger, "Contexto de ejecución del PID %d recibido", pid);
 	}
 }
 
@@ -161,7 +161,7 @@ char* etapa_fetch_instruccion(int pid, uint32_t pc, int conexion)
 	enviar_paquete(paquete, conexion);
 	eliminar_paquete(paquete);
 
-	log_debug(logger, "Solicitud de instruccion a ejecutar del proceso (PID %d, PC %u) realizada", pid, pc);
+	log_debug(logger, "Solicitud de instrucción a ejecutar del proceso (PID %d, PC %u) realizada", pid, pc);
 
 	int cod_op = recibir_operacion(conexion);
 	if (cod_op == RESPUESTA_INSTRUCCION) {
@@ -170,10 +170,10 @@ char* etapa_fetch_instruccion(int pid, uint32_t pc, int conexion)
 		char* instruccion = (char*)list_get(paquete_recibido, 0);
 
 		list_destroy(paquete_recibido);
-		log_debug(logger, "PID %d - FETCH - Instruccion recibida: [%s]", pid, instruccion);
+		log_debug(logger, "PID %d - FETCH - Instrucción recibida: [%s]", pid, instruccion);
 		return instruccion;
 	} else {
-		log_error(logger, "PID %d - FETCH - No se recibio la instruccion correctamente", pid);
+		log_error(logger, "PID %d - FETCH - No se recibió la instrucción correctamente", pid);
 		return NULL;
 	}
 }
@@ -199,7 +199,7 @@ cod_instruccion obtener_instruccion(char* operacion)
     if (strcmp(operacion, "INIT_PROC") == 0) return INIT_PROC;
     if (strcmp(operacion, "EXIT") == 0) return EXIT;
 
-	log_error(logger, "Instruccion no reconocida: [%s]", operacion);
+	log_error(logger, "Instrucción no reconocida: [%s]", operacion);
     return ERROR; 
 }
 
@@ -213,6 +213,128 @@ char** etapa_decode_instruccion(char* instruccion, cod_instruccion* instruccion_
 	return instruccion_parseada;
 }
 
+uint32_t leer_registro(char* nombre_registro) {
+	if(strcmp(nombre_registro, "PC") == 0) return registros.pc;
+	if(strcmp(nombre_registro, "AX") == 0) return (uint32_t)registros.ax;
+	if(strcmp(nombre_registro, "BX") == 0) return (uint32_t)registros.bx;
+	if(strcmp(nombre_registro, "CX") == 0) return (uint32_t)registros.cx;
+	if(strcmp(nombre_registro, "DX") == 0) return (uint32_t)registros.dx;
+	if(strcmp(nombre_registro, "EAX") == 0) return registros.eax;
+	if(strcmp(nombre_registro, "EBX") == 0) return registros.ebx;
+	if(strcmp(nombre_registro, "ECX") == 0) return registros.ecx;
+	if(strcmp(nombre_registro, "EDX") == 0) return registros.edx;
+	if(strcmp(nombre_registro, "SI") == 0) return registros.si;
+	if(strcmp(nombre_registro, "DI") == 0) return registros.di;
+	return 0;
+}
+
+void escribir_registro(char* nombre_registro, uint32_t valor) {
+	if (strcmp(nombre_registro, "PC") == 0) registros.pc = valor;
+	else if (strcmp(nombre_registro, "AX") == 0) registros.ax = (uint8_t)valor;
+    else if (strcmp(nombre_registro, "BX") == 0) registros.bx = (uint8_t)valor;
+    else if (strcmp(nombre_registro, "CX") == 0) registros.cx = (uint8_t)valor;
+    else if (strcmp(nombre_registro, "DX") == 0) registros.dx = (uint8_t)valor;
+    else if (strcmp(nombre_registro, "EAX") == 0) registros.eax = valor;
+    else if (strcmp(nombre_registro, "EBX") == 0) registros.ebx = valor;
+    else if (strcmp(nombre_registro, "ECX") == 0) registros.ecx = valor;
+    else if (strcmp(nombre_registro, "EDX") == 0) registros.edx = valor;
+    else if (strcmp(nombre_registro, "SI") == 0) registros.si = valor;
+    else if (strcmp(nombre_registro, "DI") == 0) registros.di = valor;
+}
+
+void ejecutar_instruccion_set(char* registro, char* valor) {
+	uint32_t numero = (uint32_t)atoi(valor);
+	escribir_registro(registro, numero);
+	log_debug(logger, "Instrucción ejecutada correctamente");
+}
+
+void ejecutar_instruccion_sum(char* registro_destino, char* registro_origen) {
+	uint32_t valor_destino = leer_registro(registro_destino);
+	uint32_t valor_origen = leer_registro(registro_origen);
+
+	escribir_registro(registro_destino, valor_destino + valor_origen);
+	log_debug(logger, "Instrucción ejecutada correctamente");
+}
+
+void ejecutar_instruccion_sub(char* registro_destino, char* registro_origen) {
+	uint32_t valor_destino = leer_registro(registro_destino);
+	uint32_t valor_origen = leer_registro(registro_origen);
+
+	escribir_registro(registro_destino, valor_destino - valor_origen);
+	log_debug(logger, "Instrucción ejecutada correctamente");
+}
+
+bool ejecutar_instruccion_jnz(char* registro, char* instruccion) {
+	if(leer_registro(registro) != 0) {
+		registros.pc = (uint32_t)atoi(instruccion);
+		log_debug(logger, "Instrucción ejecutada correctamente");
+		return true;
+	}
+	return false;
+}
+
+void enviar_contexto_ejecucion(int pid, int conexion_kernel_memory) {
+	t_paquete* paquete = crear_paquete(ACTUALIZAR_CONTEXTO_EJECUCION);
+	agregar_a_paquete(paquete, &pid, sizeof(int));
+	agregar_a_paquete(paquete, &registros, sizeof(t_registros));
+	enviar_paquete(paquete, conexion_kernel_memory);
+	eliminar_paquete(paquete);
+
+	log_debug(logger, "Se envío el contexto de ejecución del PID %d al Kernel Memory", pid);
+
+}
+
+void enviar_syscall(int pid, int conexion_kernel_scheduler, cod_instruccion syscall, char** instruccion_parseada) {
+	t_paquete* paquete = crear_paquete((op_code)syscall);
+	agregar_a_paquete(paquete, &pid, sizeof(int));
+
+	switch(syscall) {
+		case MUTEX_CREATE:
+		case MUTEX_LOCK:
+		case MUTEX_UNLOCK:
+			char* nombre_mutex = instruccion_parseada[1];
+			int tamanio_nombre = strlen(nombre_mutex) + 1;
+			agregar_a_paquete(paquete, nombre_mutex, tamanio_nombre);
+			break;
+		case MEM_ALLOC:
+			int id_segmento_alloc = atoi(instruccion_parseada[1]);
+			int tamanio_alloc = atoi(instruccion_parseada[2]);
+			agregar_a_paquete(paquete, &id_segmento_alloc, sizeof(int));
+			agregar_a_paquete(paquete, &tamanio_alloc, sizeof(int));
+			break;
+		case MEM_FREE:
+			int id_segmento_free = atoi(instruccion_parseada[1]);
+			agregar_a_paquete(paquete, &id_segmento_free, sizeof(int));
+			break;
+		case SLEEP:
+			int tiempo = atoi(instruccion_parseada[1]);
+			agregar_a_paquete(paquete, &tiempo, sizeof(int));
+			break;
+		case STDOUT:
+		case STDIN:
+			uint32_t direccion_logica = leer_registro(instruccion_parseada[1]);
+			uint32_t tamanio_io = leer_registro(instruccion_parseada[2]);
+			agregar_a_paquete(paquete, &direccion_logica, sizeof(uint32_t));
+			agregar_a_paquete(paquete, &tamanio_io, sizeof(uint32_t));
+			break;
+		case INIT_PROC:
+			char* path_archivo = instruccion_parseada[1];
+			int prioridad = atoi(instruccion_parseada[2]);
+			int tamanio_path_archivo = strlen(path_archivo) +1;
+			agregar_a_paquete(paquete, path_archivo, tamanio_path_archivo);
+			agregar_a_paquete(paquete, &prioridad, sizeof(int));
+			break;
+		case EXIT:
+			break;
+		default:
+			break;
+	}
+	
+	enviar_paquete(paquete, conexion_kernel_scheduler);
+	eliminar_paquete(paquete);
+
+}
+
 bool etapa_execute_instruccion(char** instruccion_parseada, cod_instruccion instruccion_code, int pid, bool* pc_modificado, int conexion_kernel_memory, int conexion_kernel_scheduler) {
 	bool seguir_ejecutando = true;
 	char* nombre_instruccion = instruccion_parseada[0];
@@ -223,7 +345,7 @@ bool etapa_execute_instruccion(char** instruccion_parseada, cod_instruccion inst
 				break;
 			case SET:
 				log_info(logger, "## PID: %d  - Ejecutando: %s - %s %s", pid, nombre_instruccion, instruccion_parseada[1], instruccion_parseada[2]);
-				// ejecutar_instruccion_set(instruccion_parseada[1], instruccion_parseada[2]);
+				ejecutar_instruccion_set(instruccion_parseada[1], instruccion_parseada[2]);
 				break;
 			case MOV_IN:
 				log_info(logger, "## PID: %d  - Ejecutando: %s - %s", pid, nombre_instruccion, instruccion_parseada[1]);
@@ -235,20 +357,22 @@ bool etapa_execute_instruccion(char** instruccion_parseada, cod_instruccion inst
 				break;
 			case SUM:
 				log_info(logger, "## PID: %d  - Ejecutando: %s - %s %s", pid, nombre_instruccion, instruccion_parseada[1], instruccion_parseada[2]);
-				// ejecutar_instruccion_sum(instruccion_parseada[1], instruccion_parseada[2]);
+				ejecutar_instruccion_sum(instruccion_parseada[1], instruccion_parseada[2]);
 				break;
 			case SUB:
 				log_info(logger, "## PID: %d  - Ejecutando: %s - %s %s", pid, nombre_instruccion, instruccion_parseada[1], instruccion_parseada[2]);
-				// ejecutar_instruccion_sub(instruccion_parseada[1], instruccion_parseada[2]);
+				ejecutar_instruccion_sub(instruccion_parseada[1], instruccion_parseada[2]);
 				break;
 			case JNZ:
 				log_info(logger, "## PID: %d  - Ejecutando: %s - %s %s", pid, nombre_instruccion, instruccion_parseada[1], instruccion_parseada[2]);
-				// implementar como ejecutar la instruccion jnz
+				*pc_modificado = ejecutar_instruccion_jnz(instruccion_parseada[1], instruccion_parseada[2]);
 				break;
 			case COPY_MEM:
 				log_info(logger, "## PID: %d  - Ejecutando: %s - %s", pid, nombre_instruccion, instruccion_parseada[1]);
 				// implementar como ejecutar la instruccion copy_mem
 				break;
+			
+			// Syscalls
 			case MUTEX_CREATE:
     		case MUTEX_LOCK:
     		case MUTEX_UNLOCK:
@@ -260,7 +384,12 @@ bool etapa_execute_instruccion(char** instruccion_parseada, cod_instruccion inst
 			case INIT_PROC:
 			case EXIT:
 				log_info(logger, "## PID: %d  - Ejecutando: %s", pid, nombre_instruccion);
-				// implementar como enviarle el contexto y la syscall al Kernel Scheduler
+				if(!(*pc_modificado)) {
+					registros.pc++;
+					*pc_modificado = true;
+				}
+				enviar_contexto_ejecucion(pid, conexion_kernel_memory);
+				enviar_syscall(pid, conexion_kernel_scheduler, instruccion_code, instruccion_parseada);
 				seguir_ejecutando = false;
 				break;
 			case ERROR:
@@ -272,20 +401,29 @@ bool etapa_execute_instruccion(char** instruccion_parseada, cod_instruccion inst
 	return seguir_ejecutando;
 }
 
-bool etapa_check_interruption(int pid) {
-	bool hay_interrupcion = false;
+op_code etapa_check_interruption(int pid) {
+	op_code motivo_desalojo = -1; // no hay interrupción
 
 	pthread_mutex_lock(&mutex_cpu);
 	if(interrupcion_pendiente && pid_en_ejecucion == pid) {
-		hay_interrupcion = true;
+		log_info(logger, "## Interrupción recibida");
+		motivo_desalojo = motivo_actual_interrupcion;
 		interrupcion_pendiente = false;
 	}
 	pthread_mutex_unlock(&mutex_cpu);
-	return hay_interrupcion;
+	return motivo_desalojo;
+}
+
+void devolver_pid(int pid, int conexion_kernel_scheduler, op_code motivo) {
+	t_paquete* paquete = crear_paquete(motivo);
+	agregar_a_paquete(paquete, &pid, sizeof(int));
+	enviar_paquete(paquete, conexion_kernel_scheduler);
+	eliminar_paquete(paquete);
+
+	log_debug(logger, "Se devolvió el PID %d al Kernel Scheduler por el motivo %d", pid, motivo);
 }
 
 void ejecutar_ciclo_instruccion(int pid, int conexion_kernel_memory, int conexion_kernel_scheduler) {
-	// se comienza el ciclo de instruccion 
 	bool proceso_ejecutando = true;
 	while(proceso_ejecutando) {
 		// 1 - Etapa FETCH
@@ -312,17 +450,45 @@ void ejecutar_ciclo_instruccion(int pid, int conexion_kernel_memory, int conexio
 		}
 
 		// 4 - Etapa CHECK INTERRUPTION
-		if(proceso_ejecutando && etapa_check_interruption(pid)) {
-			log_info(logger, "## Interrupción recibida");
+		op_code motivo_desalojo = etapa_check_interruption(pid);
+		if(proceso_ejecutando && motivo_desalojo != -1) {
 			log_debug(logger, "Interrumpiendo ejecución de PID %d", pid);
-			// enviar_contexto_ejecucion(pid, conexion_kernel_memory);
-			// devolver_proceso(pid, conexion_kernel_scheduler, INTERRUPCION);
+			enviar_contexto_ejecucion(pid, conexion_kernel_memory);
+			devolver_pid(pid, conexion_kernel_scheduler, motivo_desalojo);
 			proceso_ejecutando = false;
 
 		}
 
 		string_array_destroy(instruccion_parseada);
-		free(instruccion);
+		free(instruccion);		
+	}
+}
+
+void ciclo_principal(int conexion_kernel_scheduler, int conexion_kernel_memory, int id) {
+	while(1) {
+		sem_wait(&sem_ejecutar);
+
+		pthread_mutex_lock(&mutex_cpu);
+		if(!cpu_activa) {
+			pthread_mutex_unlock(&mutex_cpu);
+			log_warning(logger, "CPU %d desactivada", id);
+			break;
+		}
+		int pid = pid_a_ejecutar;
+		pid_en_ejecucion = pid;
+		interrupcion_pendiente = false;
 		
+		pthread_mutex_unlock(&mutex_cpu);
+		// se solicita al Kernel Memory el contexto de ejecucion del proceso a ejecutar en base al PID recibido
+        solicitar_contexto_ejecucion(pid, conexion_kernel_memory);
+		// se realiza la ejecucion del ciclo de instruccion al obtener el contexto de ejecucion
+		ejecutar_ciclo_instruccion(pid, conexion_kernel_memory, conexion_kernel_scheduler);
+
+		pthread_mutex_lock(&mutex_cpu);
+		pid_en_ejecucion = -1;
+		pthread_mutex_unlock(&mutex_cpu);
+
+		informar_disponibilidad_cpu(conexion_kernel_scheduler, id);
+	
 	}
 }
