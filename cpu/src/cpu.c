@@ -130,7 +130,7 @@ void *escuchar_kernel_scheduler(void *arg)
 	return NULL;
 }
 
-void recibir_contexto_ejecucion(int conexion, t_registros registros)
+void recibir_contexto_ejecucion(int conexion, t_registros *registros)
 {
 	t_list *contexto = recibir_paquete(conexion);
 
