@@ -12,7 +12,7 @@ op_code motivo_actual_interrupcion;
 void handshake(int id, int conexion);
 void informar_disponibilidad_cpu(int conexion_kernel_scheduler, int id);
 void* escuchar_kernel_scheduler(void* arg);
-void recibir_contexto_ejecucion(int conexion);
+void recibir_contexto_ejecucion(int conexion, t_registros* registros_actualizados);
 void solicitar_contexto_ejecucion(int pid, int conexion);
 char* etapa_fetch_instruccion(int pid, uint32_t pc, int conexion);
 cod_instruccion obtener_instruccion(char* operacion);
