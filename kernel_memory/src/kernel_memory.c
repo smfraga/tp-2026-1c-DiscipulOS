@@ -113,7 +113,7 @@ void recibir_operaciones_cpu(int conexion)
 			break;
 
 		case ACTUALIZAR_CONTEXTO_EJECUCION:
-			actualizar_contenido_ejecucion(conexion);
+			actualizar_contexto_ejecucion(conexion);
 			break;
 
 		case SOLICITUD_INSTRUCCION:
@@ -162,8 +162,21 @@ t_contexto_ejecucion obtener_contexto_ejecucion(int pid)
 	return proceso->contexto;
 }
 
-void actualizar_contenido_ejecucion(int conexion) {
+void actualizar_contexto_ejecucion(int conexion) 
+{
+	t_list *paquete = recibir_paquete(conexion);
+	int *puntero_pid = list_get(paquete, 0);
+	int pid = *puntero_pid;
+	t_registros *registros = list_get(paquete, 1);
 
+	actualizar_registros(pid, registros);
+
+}
+
+void actualizar_registros(int pid, t_registros* registros_actualizados)
+{
+    t_proceso* proceso = buscar_proceso(pid);
+    proceso->contexto.registros = *registros_actualizados; 
 }
 
 void responder_instruccion(int conexion)
