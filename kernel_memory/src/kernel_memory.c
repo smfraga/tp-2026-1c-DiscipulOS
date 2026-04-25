@@ -113,7 +113,7 @@ void recibir_operaciones_cpu(int conexion)
 			break;
 
 		case ACTUALIZAR_CONTEXTO_EJECUCION:
-			actualizar_contenido_ejecucion(conexion);
+			actualizar_contexto_ejecucion(conexion);
 			break;
 
 		case SOLICITUD_INSTRUCCION:
@@ -162,8 +162,21 @@ t_contexto_ejecucion obtener_contexto_ejecucion(int pid)
 	return proceso->contexto;
 }
 
-void actualizar_contenido_ejecucion(int conexion) {
+void actualizar_contexto_ejecucion(int conexion)
+{
+	t_list *paquete = recibir_paquete(conexion);
+	int *puntero_pid = list_get(paquete, 0);
+	int pid = *puntero_pid;
+	t_registros *registros = list_get(paquete, 1);
 
+	actualizar_registros(pid, registros);
+	list_destroy_and_destroy_elements(paquete, free);
+}
+
+void actualizar_registros(int pid, t_registros *registros_actualizados)
+{
+	t_proceso *proceso = buscar_proceso(pid);
+	proceso->contexto.registros = *registros_actualizados;
 }
 
 void responder_instruccion(int conexion)
@@ -231,7 +244,9 @@ void responder_lectura_memoria(int conexion)
 char *leer_contenido(int direccion_fisica, int tamanio)
 {
 	// obtener ms y pedir el contenido
-	return "Contenido";
+	char *contenido = malloc(tamanio);
+	memset(contenido, 'A', tamanio);
+	return contenido;
 }
 
 void responder_escritura_memoria(int conexion)
@@ -353,22 +368,26 @@ void crear_proceso(int conexion)
 	int pid_recibido = *puntero_pid;
 	char *nombre_archivo = list_get(paquete, 1);
 
-	t_proceso *nuevo_pcb = malloc(sizeof(t_proceso));
+	t_proceso *nuevo_proceso = malloc(sizeof(t_proceso));
 
-	nuevo_pcb->pid = pid_recibido;
+	nuevo_proceso->pid = pid_recibido;
 
-	inicializar_contexto(&(nuevo_pcb->contexto));
+	inicializar_contexto(&(nuevo_proceso->contexto));
 
 	char *base_path = config_get_string_value(config, "SCRIPTS_BASEPATH");
 	char *ruta_completa = string_from_format("%s/%s", base_path, nombre_archivo);
 
-	nuevo_pcb->instrucciones = cargar_instrucciones(ruta_completa);
+	nuevo_proceso->instrucciones = cargar_instrucciones(ruta_completa);
 
 	log_info(logger, "## PID: %d - Proceso Creado", pid_recibido);
 
 	pthread_mutex_lock(&mutex_lista_procesos);
-	list_add(lista_procesos, nuevo_pcb);
+	list_add(lista_procesos, nuevo_proceso);
 	pthread_mutex_unlock(&mutex_lista_procesos);
+
+	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_CREAR_PROCESO);
+	// Por ahora no mandamos nada. Revisar
+	enviar_paquete(nuevo_paquete, conexion);
 
 	free(ruta_completa);
 	list_destroy_and_destroy_elements(paquete, free);

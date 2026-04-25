@@ -46,4 +46,4 @@ void responder_instruccion(int conexion);
 void responder_lectura_memoria(int conexion);
 void responder_escritura_memoria(int conexion);
 void responder_espacio_memoria(int conexion);
-void actualizar_contenido_ejecucion(int conexion);
+void actualizar_contexto_ejecucion(int conexion);
