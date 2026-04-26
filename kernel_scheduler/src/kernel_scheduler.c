@@ -12,6 +12,13 @@ sem_t sem_hay_en_estado_new;
 t_list *estado_ready;
 pthread_mutex_t mutex_estado_ready;
 sem_t sem_ready;
+pthread_t hilo_pcp;
+pthread_t hilo_plp;
+pthread_t hilo_memory;
+pthread_mutex_t mutex_lista_cpu;
+pthread_mutex_t mutex_conexion_memory;
+sem_t sem_respuesta_crear_proceso;
+int conexion_kernel_memory;
 
 int main(int argc, char *argv[])
 {
@@ -30,13 +37,12 @@ int main(int argc, char *argv[])
 	estado_new = queue_create();
 	pthread_mutex_init(&mutex_estado_new, NULL);
 	sem_init(&sem_hay_en_estado_new, 0, 0);
-	int conexion_kernel_memory;
 	estado_ready = list_create();
 	pthread_mutex_init(&mutex_estado_ready, NULL);
 	sem_init(&sem_ready, 0, 0);
-	pthread_t hilo_pcp;
-	pthread_t hilo_plp;
-	pthread_t hilo_memory;
+	pthread_mutex_init(&mutex_lista_cpu, NULL);
+	pthread_mutex_init(&mutex_conexion_memory, NULL);
+	sem_init(&sem_respuesta_crear_proceso, 0, 0);
 
 	logger = iniciar_logger("kernel_scheduler.log", "KERNEL_SCHEDULER", log_level);
 
@@ -65,6 +71,11 @@ int main(int argc, char *argv[])
 	pthread_create(&hilo_pcp, NULL, planificador_corto_plazo, NULL);
 	pthread_detach(hilo_pcp);
 
+	// --- creo proceso incial
+	log_info(logger, "Creando proceso inicial con path: %s", path_incial);
+	crear_proceso(path_incial, 0);
+	// ------------------------------------
+
 	esperar_conexiones(server_fd);
 
 	// libero memoria
@@ -73,8 +84,14 @@ int main(int argc, char *argv[])
 	queue_destroy_and_destroy_elements(estado_new, destruir_proceso);
 	sem_destroy(&sem_hay_en_estado_new);
 	pthread_mutex_destroy(&mutex_estado_new);
+	sem_destroy(&sem_respuesta_crear_proceso);
 	list_destroy_and_destroy_elements(lista_conexiones_cpu, free);
 	list_destroy_and_destroy_elements(lista_conexiones_io, free);
+	list_destroy_and_destroy_elements(estado_ready, destruir_proceso);
+	pthread_mutex_destroy(&mutex_estado_ready);
+    pthread_mutex_destroy(&mutex_lista_cpu);
+    pthread_mutex_destroy(&mutex_conexion_memory);
+    sem_destroy(&sem_ready);
 	log_destroy(logger);
 	config_destroy(config);
 
@@ -85,26 +102,22 @@ void *planificador_largo_plazo(void *arg)
 {
 	while (1)
 	{
-		// 1. Esperamos a que alguien haga sem_post desde crear_proceso
+		// espero a que alguien haga sem_post desde crear_proceso y haya dado el ok
 		sem_wait(&sem_hay_en_estado_new);
-
-		// 2. Zona segura: sacamos el proceso de la cola NEW
+		sem_wait(&sem_respuesta_crear_proceso);
 		pthread_mutex_lock(&mutex_estado_new);
+
 		t_proceso *proceso = queue_pop(estado_new);
 		pthread_mutex_unlock(&mutex_estado_new);
 
-		// 3. Le cambiamos el estado
 		proceso->estado = READY;
 
-		// 4. Zona segura: lo metemos en la lista READY
 		pthread_mutex_lock(&mutex_estado_ready);
 		list_add(estado_ready, proceso);
 		pthread_mutex_unlock(&mutex_estado_ready);
 
-		// 5. Log obligatorio exacto como pide el documento
 		log_info(logger, "## (%d) Pasa del estado NEW al estado READY", proceso->pid);
 
-		// 6. Le avisamos al Planificador de Corto Plazo que tiene trabajo
 		sem_post(&sem_ready);
 	}
 
@@ -115,24 +128,19 @@ void *planificador_corto_plazo(void *arg)
 {
 	while (1)
 	{
-		// 1. El hilo duerme hasta que el de Largo Plazo haga sem_post(&sem_ready)
+
 		sem_wait(&sem_ready);
 
-		// 2. Zona segura: sacamos al primero de la lista READY (Índice 0 = FIFO)
 		pthread_mutex_lock(&mutex_estado_ready);
 		t_proceso *proceso_a_ejecutar = list_remove(estado_ready, 0);
 		pthread_mutex_unlock(&mutex_estado_ready);
 
-		// 3. Actualizamos el estado
-		proceso_a_ejecutar->estado = EXEC;
+		// aca iria toda la logica de plani
+
+		// proceso_a_ejecutar->estado = EXEC;
 
 		// 4. Log obligatorio de la cátedra
 		log_info(logger, "## (%d) Pasa del estado READY al estado EXEC", proceso_a_ejecutar->pid);
-
-		// --- ACÁ MÁS ADELANTE AGREGAREMOS LA COMUNICACIÓN CON CPU ---
-		// Ejemplo:
-		// enviar_contexto_a_cpu(proceso_a_ejecutar);
-		// esperar_que_cpu_devuelva_el_contexto();
 	}
 
 	return NULL;
@@ -150,10 +158,11 @@ void *atender_cpu(void *conexion)
 	conexion_cpu *cpu = malloc(sizeof(conexion_cpu));
 	cpu->conexion = conex_cpu;
 	cpu->id = id;
+	cpu->ocupada = 0;
 
 	log_info(logger, "## CPU %d Conectada", id);
 
-	list_add(lista_conexiones_cpu, cpu);
+	agregar_cpu_a_lista(cpu);
 
 	recibir_operaciones_cpu(conex_cpu, id);
 
@@ -195,7 +204,7 @@ void esperar_conexiones(int server_fd)
 			break;
 		default:
 			log_error(logger, "No recibi un handshake");
-			return;
+			return; // ver si aca dejamos asi o continue
 		}
 	}
 }
@@ -203,29 +212,28 @@ void esperar_conexiones(int server_fd)
 void handshake(char *pid0, int conexion)
 {
 	t_paquete *paquete = crear_paquete(HANDSHAKE_KERNEL_SCHEDULER);
-	agregar_a_paquete(paquete, &pid0, (strlen(pid0) + 1));
+	agregar_a_paquete(paquete, pid0, (strlen(pid0) + 1));
 	enviar_paquete(paquete, conexion);
 	eliminar_paquete(paquete);
 }
 
 void crear_proceso(char *nombre_archivo, int prioridad)
 {
-	pthread_mutex_lock(&mutex_estado_new);
-
 	t_proceso *proceso = malloc(sizeof(t_proceso));
-
-	proceso->pid = index_pid;
 	proceso->path = string_duplicate(nombre_archivo);
 	proceso->prioridad = prioridad;
 	proceso->estado = NEW;
 
-	index_pid++;
+	pthread_mutex_lock(&mutex_estado_new);
 
+	proceso->pid = index_pid;
+	index_pid++;
 	queue_push(estado_new, proceso);
 
-	// mandarle a golsho el pid y nombre aca
-
 	pthread_mutex_unlock(&mutex_estado_new);
+
+	// le mando al KM el nuevo proceso
+	enviar_nuevo_proceso_a_km(proceso);
 
 	sem_post(&sem_hay_en_estado_new);
 }
@@ -242,7 +250,7 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 
 		switch (cod_op)
 		{
-		case CREAR_PROCESO:
+		case INIT_PROC:
 			paquete = recibir_paquete(conexion);
 
 			nombre_archivo = (char *)list_get(paquete, 0);
@@ -252,8 +260,24 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 
 			list_destroy_and_destroy_elements(paquete, free);
 			break;
+
+		case CPU_DISPONIBLE:
+			
+			paquete = recibir_paquete(conexion);
+			marcar_cpu_libre(id_cpu);
+
+			log_debug(logger, "## CPU %d se reportó como DISPONIBLE", id_cpu); 
+
+			
+			list_destroy_and_destroy_elements(paquete, free);
+
+			// --- ALERTA DE SPOILER PARA EL PLANIFICADOR DE CORTO PLAZO ---
+			// Aca muy pronto vas a tener que agregar un: sem_post(&sem_cpus_libres);
+			// -------------------------------------------------------------
+			break;
 		case -1:
 			log_error(logger, "CPU %d desconectado", id_cpu);
+			sacar_cpu_de_lista_por_id(id_cpu);
 			return;
 		default:
 			break;
@@ -275,16 +299,17 @@ void *escuchar_kernel_memory(void *arg)
 	while (1)
 	{
 		int cod_op = recibir_operacion(conexion_kernel_memory);
+		t_list *paquete;
+		int *pid;
 
 		switch (cod_op)
 		{
 		case RESPUESTA_CREAR_PROCESO:
-			// Acá vas a recibir el OK de memoria cuando el PLP le pida crear un proceso
-			t_list *paquete = recibir_paquete(conexion_kernel_memory);
 
-			// ... lógica para manejar la respuesta ...
-
+			paquete = recibir_paquete(conexion_kernel_memory);
+			sem_post(&sem_respuesta_crear_proceso);
 			list_destroy_and_destroy_elements(paquete, free);
+
 			break;
 
 		case RESPUESTA_ESPACIO_MEMORIA:
@@ -301,4 +326,77 @@ void *escuchar_kernel_memory(void *arg)
 		}
 	}
 	return NULL;
+}
+
+void agregar_cpu_a_lista(conexion_cpu *cpu)
+{
+	pthread_mutex_lock(&mutex_lista_cpu);
+	list_add(lista_conexiones_cpu, cpu);
+	pthread_mutex_unlock(&mutex_lista_cpu);
+}
+
+void sacar_cpu_de_lista_por_id(int id_cpu)
+{
+	pthread_mutex_lock(&mutex_lista_cpu);
+
+	for (int i = 0; i < list_size(lista_conexiones_cpu); i++)
+	{
+		conexion_cpu *cpu_actual = list_get(lista_conexiones_cpu, i);
+
+		if (cpu_actual->id == id_cpu)
+		{
+
+			list_remove(lista_conexiones_cpu, i);
+			free(cpu_actual);
+			break;
+		}
+	}
+
+	pthread_mutex_unlock(&mutex_lista_cpu);
+}
+
+int obtener_grado_multiprocesamiento_actual()
+{
+	int cantidad_procesos;
+
+	pthread_mutex_lock(&mutex_estado_ready);
+
+	cantidad_procesos = list_size(estado_ready);
+
+	pthread_mutex_unlock(&mutex_estado_ready);
+
+	return cantidad_procesos;
+}
+
+void enviar_nuevo_proceso_a_km(t_proceso *proceso)
+{
+	t_paquete *paquete_km = crear_paquete(CREAR_PROCESO);
+
+	agregar_a_paquete(paquete_km, &(proceso->pid), sizeof(int));
+
+	int tamanio_path = strlen(proceso->path) + 1;
+	agregar_a_paquete(paquete_km, proceso->path, tamanio_path);
+
+	pthread_mutex_lock(&mutex_conexion_memory);
+	enviar_paquete(paquete_km, conexion_kernel_memory);
+	pthread_mutex_unlock(&mutex_conexion_memory);
+
+	eliminar_paquete(paquete_km);
+}
+
+void marcar_cpu_libre(int id_cpu)
+{
+	pthread_mutex_lock(&mutex_lista_cpu);
+
+	for (int i = 0; i < list_size(lista_conexiones_cpu); i++)
+	{
+		conexion_cpu *cpu_actual = list_get(lista_conexiones_cpu, i);
+
+		if (cpu_actual->id == id_cpu)
+		{
+			cpu_actual->ocupada = false;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&mutex_lista_cpu);
 }
