@@ -5,7 +5,7 @@
 t_list *lista_conexiones_cpu;
 t_list *lista_conexiones_ms;
 int conexion_ks;
-int conexion_swap;
+int conex_swap;
 t_list *lista_procesos;
 char *scripts_basepath;
 t_config *config;
@@ -36,6 +36,7 @@ int main(int argc, char *argv[])
 	esperar_conexiones(server_fd);
 
 	pthread_mutex_destroy(&mutex_lista_procesos);
+
 	return 0;
 }
 
@@ -44,34 +45,37 @@ void esperar_conexiones(int server_fd)
 	while (1)
 	{
 
-		int conexion = accept(server_fd, NULL, NULL);
+		int *conexion = malloc(sizeof(int));
+		*conexion = accept(server_fd, NULL, NULL);
 
-		int cod_op = recibir_operacion(conexion);
+		int cod_op = recibir_operacion(*conexion);
 
 		pthread_t hilo;
 
 		switch (cod_op)
 		{
 		case HANDSHAKE_CPU:
-			pthread_create(&hilo, NULL, atender_cpu, &conexion);
+			pthread_create(&hilo, NULL, atender_cpu, conexion);
 			pthread_detach(hilo);
 			break;
 		case HANDSHAKE_MEMORY_STICK:
-			pthread_create(&hilo, NULL, atender_memory_stick, &conexion);
+			pthread_create(&hilo, NULL, atender_memory_stick, conexion);
 			pthread_detach(hilo);
 			break;
 		case HANDSHAKE_SWAP:
-			pthread_create(&hilo, NULL, atender_swap, &conexion);
+			pthread_create(&hilo, NULL, atender_swap, conexion);
 			pthread_detach(hilo);
 			break;
 		case HANDSHAKE_KERNEL_SCHEDULER:
-			log_info(logger, "## Kernel Scheduler Conectado - FD del socket: %d", conexion);
-			pthread_create(&hilo, NULL, atender_kernel_scheduler, &conexion);
+			log_info(logger, "## Kernel Scheduler Conectado - FD del socket: %d", *conexion);
+			pthread_create(&hilo, NULL, atender_kernel_scheduler, conexion);
 			pthread_detach(hilo);
 			break;
 		default:
-			log_error(logger, "No recibi un handshake");
-			return;
+			log_error(logger, "No se recibio un handshake");
+			close(*conexion);
+			free(conexion);
+			continue;
 		}
 	}
 }
@@ -94,6 +98,7 @@ void *atender_cpu(void *conexion)
 	log_info(logger, "## CPU %d Conectada", id);
 
 	list_destroy_and_destroy_elements(datos_cpu, free);
+	free(conexion);
 
 	recibir_operaciones_cpu(conex_cpu);
 
@@ -128,12 +133,9 @@ void recibir_operaciones_cpu(int conexion)
 			responder_escritura_memoria(conexion);
 			break;
 
-		case -1:
-			log_error(logger, "CPU desconectada");
-			return;
-
 		default:
-			break;
+			log_error(logger, "CPU se ha desconectado");
+			return;
 		}
 	}
 }
@@ -209,8 +211,8 @@ t_proceso *buscar_proceso(int pid)
 			return proceso;
 		}
 	}
+	log_error(logger, "Proceso PID: %d no encontrado", pid);
 	pthread_mutex_unlock(&mutex_lista_procesos);
-	log_error(logger, "Proceso no encontrado");
 	return NULL;
 }
 
@@ -239,6 +241,7 @@ void responder_lectura_memoria(int conexion)
 
 	list_destroy_and_destroy_elements(paquete, free);
 	eliminar_paquete(nuevo_paquete);
+	free(contenido);
 }
 
 char *leer_contenido(int direccion_fisica, int tamanio)
@@ -294,15 +297,33 @@ void *atender_memory_stick(void *conexion)
 	log_info(logger, "## Memory Stick de %d bytes Conectada", tamanio);
 
 	list_destroy_and_destroy_elements(datos_memory_stick, free);
+	free(conexion);
+
+	recibir_operaciones_ms(conex_ms);
 
 	return NULL;
 }
 
+void recibir_operaciones_ms(int conexion)
+{
+	while (1)
+	{
+		int cod_op = recibir_operacion(conexion);
+
+		switch (cod_op)
+		{
+		default:
+			log_error(logger, "MS se ha desconectado");
+			return;
+		}
+	}
+}
+
 void *atender_swap(void *conexion)
 {
-	conexion_swap = *(int *)conexion;
+	conex_swap = *(int *)conexion;
 
-	t_list *datos_swap = recibir_paquete(conexion_swap);
+	t_list *datos_swap = recibir_paquete(conex_swap);
 
 	int *puntero_tamanio_bloque = list_get(datos_swap, 0);
 	int tamanio_bloque = *puntero_tamanio_bloque;
@@ -312,9 +333,35 @@ void *atender_swap(void *conexion)
 	int tamanio_total = *puntero_tamanio_total;
 	log_debug(logger, "Tamanio total del swap: %d", tamanio_total);
 
+	recibir_operaciones_swap(conex_swap);
+
 	list_destroy_and_destroy_elements(datos_swap, free);
+	free(conexion);
 
 	return NULL;
+}
+
+void recibir_operaciones_swap(int conexion)
+{
+	while (1)
+	{
+		int cod_op = recibir_operacion(conexion);
+
+		switch (cod_op)
+		{
+		case CREAR_PROCESO:
+			crear_proceso(conexion);
+			break;
+
+		case CONSULTA_ESPACIO_MEMORIA:
+			responder_espacio_memoria(conexion);
+			break;
+
+		default:
+			log_error(logger, "SWAP se ha desconectado");
+			return;
+		}
+	}
 }
 
 void *atender_kernel_scheduler(void *conexion)
@@ -327,9 +374,10 @@ void *atender_kernel_scheduler(void *conexion)
 	int pid0 = *puntero_pid0;
 	log_debug(logger, "Recibi el pid0: %d", pid0);
 
-	recibir_operaciones_ks(conexion_ks);
-
 	list_destroy_and_destroy_elements(datos_kernel_scheduler, free);
+	free(conexion);
+
+	recibir_operaciones_ks(conexion_ks);
 
 	return NULL;
 }
@@ -350,12 +398,9 @@ void recibir_operaciones_ks(int conexion)
 			responder_espacio_memoria(conexion);
 			break;
 
-		case -1:
-			log_error(logger, "Kernel Scheduler se ha desconectado");
-			return;
-
 		default:
-			break;
+			log_error(logger, "KS se ha desconectado");
+			return;
 		}
 	}
 }
@@ -391,6 +436,7 @@ void crear_proceso(int conexion)
 
 	free(ruta_completa);
 	list_destroy_and_destroy_elements(paquete, free);
+	eliminar_paquete(nuevo_paquete);
 }
 
 void inicializar_contexto(t_contexto_ejecucion *contexto)
