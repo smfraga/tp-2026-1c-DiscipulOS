@@ -11,6 +11,8 @@ char *scripts_basepath;
 t_config *config;
 pthread_mutex_t mutex_lista_procesos;
 
+/*---------------------------------------------------MAIN-------------------------------------------------------------*/
+
 int main(int argc, char *argv[])
 {
 
@@ -79,6 +81,148 @@ void esperar_conexiones(int server_fd)
 		}
 	}
 }
+
+/*---------------------------------------------------KERNEL SCHEDULER-------------------------------------------------------------*/
+
+void *atender_kernel_scheduler(void *conexion)
+{
+	conexion_ks = *(int *)conexion;
+
+	t_list *datos_kernel_scheduler = recibir_paquete(conexion_ks);
+
+	int *puntero_pid0 = list_get(datos_kernel_scheduler, 0);
+	int pid0 = *puntero_pid0;
+	log_debug(logger, "Recibi el pid0: %d", pid0);
+
+	list_destroy_and_destroy_elements(datos_kernel_scheduler, free);
+	free(conexion);
+
+	recibir_operaciones_ks(conexion_ks);
+
+	return NULL;
+}
+
+void recibir_operaciones_ks(int conexion)
+{
+	while (1)
+	{
+		int cod_op = recibir_operacion(conexion);
+
+		switch (cod_op)
+		{
+		case CREAR_PROCESO:
+			crear_proceso(conexion);
+			break;
+
+		case CONSULTA_ESPACIO_MEMORIA:
+			responder_espacio_memoria(conexion);
+			break;
+
+		default:
+			log_error(logger, "KS se ha desconectado");
+			return;
+		}
+	}
+}
+
+void crear_proceso(int conexion)
+{
+	t_list *paquete = recibir_paquete(conexion);
+
+	int *puntero_pid = list_get(paquete, 0);
+	int pid_recibido = *puntero_pid;
+	char *nombre_archivo = list_get(paquete, 1);
+
+	t_proceso *nuevo_proceso = malloc(sizeof(t_proceso));
+
+	nuevo_proceso->pid = pid_recibido;
+
+	inicializar_contexto(&(nuevo_proceso->contexto));
+
+	char *base_path = config_get_string_value(config, "SCRIPTS_BASEPATH");
+	char *ruta_completa = string_from_format("%s/%s", base_path, nombre_archivo);
+
+	nuevo_proceso->instrucciones = cargar_instrucciones(ruta_completa);
+
+	log_info(logger, "## PID: %d - Proceso Creado", pid_recibido);
+
+	pthread_mutex_lock(&mutex_lista_procesos);
+	list_add(lista_procesos, nuevo_proceso);
+	pthread_mutex_unlock(&mutex_lista_procesos);
+
+	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_CREAR_PROCESO);
+	agregar_a_paquete(nuevo_paquete, puntero_pid, sizeof(int));
+	enviar_paquete(nuevo_paquete, conexion);
+
+	free(ruta_completa);
+	list_destroy_and_destroy_elements(paquete, free);
+	eliminar_paquete(nuevo_paquete);
+}
+
+void inicializar_contexto(t_contexto_ejecucion *contexto)
+{
+	contexto->segmentos = list_create();
+
+	contexto->registros.pc = 0;
+	contexto->registros.ax = 0;
+	contexto->registros.bx = 0;
+	contexto->registros.cx = 0;
+	contexto->registros.dx = 0;
+	contexto->registros.eax = 0;
+	contexto->registros.ebx = 0;
+	contexto->registros.ecx = 0;
+	contexto->registros.edx = 0;
+	contexto->registros.si = 0;
+	contexto->registros.di = 0;
+}
+
+t_list *cargar_instrucciones(char *ruta_completa)
+{
+
+	FILE *archivo = fopen(ruta_completa, "r");
+	if (archivo == NULL)
+	{
+		log_error(logger, "No se pudo abrir el archivo %s", ruta_completa);
+		return NULL;
+	}
+
+	char buffer[256];
+
+	t_list *instrucciones = list_create();
+
+	while (fgets(buffer, sizeof(buffer), archivo) != NULL)
+	{
+		buffer[strcspn(buffer, "\n")] = '\0';
+		list_add(instrucciones, strdup(buffer));
+	}
+
+	fclose(archivo);
+	return instrucciones;
+}
+
+void responder_espacio_memoria(int conexion)
+{
+	t_list *paquete = recibir_paquete(conexion);
+
+	int *puntero_espacio_memoria = list_get(paquete, 0);
+	int espacio_memoria = *puntero_espacio_memoria;
+
+	int mock = obtener_espacio_memoria(espacio_memoria);
+
+	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_ESPACIO_MEMORIA);
+	agregar_a_paquete(nuevo_paquete, &mock, sizeof(int));
+	enviar_paquete(nuevo_paquete, conexion);
+
+	eliminar_paquete(nuevo_paquete);
+	list_destroy_and_destroy_elements(paquete, free);
+}
+
+int obtener_espacio_memoria(int espacio_memoria)
+{
+	return INT_MAX; // Mock
+}
+
+/*---------------------------------------------------CPU-------------------------------------------------------------*/
 
 void *atender_cpu(void *conexion)
 {
@@ -279,6 +423,8 @@ bool escribir_contenido(int direccion_fisica, int tamanio, char *datos)
 	return true;
 }
 
+/*---------------------------------------------------MEMORY STICK-------------------------------------------------------------*/
+
 void *atender_memory_stick(void *conexion)
 {
 	int conex_ms = *(int *)conexion;
@@ -318,6 +464,8 @@ void recibir_operaciones_ms(int conexion)
 		}
 	}
 }
+
+/*---------------------------------------------------SWAP-------------------------------------------------------------*/
 
 void *atender_swap(void *conexion)
 {
@@ -362,142 +510,4 @@ void recibir_operaciones_swap(int conexion)
 			return;
 		}
 	}
-}
-
-void *atender_kernel_scheduler(void *conexion)
-{
-	conexion_ks = *(int *)conexion;
-
-	t_list *datos_kernel_scheduler = recibir_paquete(conexion_ks);
-
-	int *puntero_pid0 = list_get(datos_kernel_scheduler, 0);
-	int pid0 = *puntero_pid0;
-	log_debug(logger, "Recibi el pid0: %d", pid0);
-
-	list_destroy_and_destroy_elements(datos_kernel_scheduler, free);
-	free(conexion);
-
-	recibir_operaciones_ks(conexion_ks);
-
-	return NULL;
-}
-
-void recibir_operaciones_ks(int conexion)
-{
-	while (1)
-	{
-		int cod_op = recibir_operacion(conexion);
-
-		switch (cod_op)
-		{
-		case CREAR_PROCESO:
-			crear_proceso(conexion);
-			break;
-
-		case CONSULTA_ESPACIO_MEMORIA:
-			responder_espacio_memoria(conexion);
-			break;
-
-		default:
-			log_error(logger, "KS se ha desconectado");
-			return;
-		}
-	}
-}
-
-void crear_proceso(int conexion)
-{
-	t_list *paquete = recibir_paquete(conexion);
-
-	int *puntero_pid = list_get(paquete, 0);
-	int pid_recibido = *puntero_pid;
-	char *nombre_archivo = list_get(paquete, 1);
-
-	t_proceso *nuevo_proceso = malloc(sizeof(t_proceso));
-
-	nuevo_proceso->pid = pid_recibido;
-
-	inicializar_contexto(&(nuevo_proceso->contexto));
-
-	char *base_path = config_get_string_value(config, "SCRIPTS_BASEPATH");
-	char *ruta_completa = string_from_format("%s/%s", base_path, nombre_archivo);
-
-	nuevo_proceso->instrucciones = cargar_instrucciones(ruta_completa);
-
-	log_info(logger, "## PID: %d - Proceso Creado", pid_recibido);
-
-	pthread_mutex_lock(&mutex_lista_procesos);
-	list_add(lista_procesos, nuevo_proceso);
-	pthread_mutex_unlock(&mutex_lista_procesos);
-
-	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_CREAR_PROCESO);
-	// Por ahora no mandamos nada. Revisar
-	enviar_paquete(nuevo_paquete, conexion);
-
-	free(ruta_completa);
-	list_destroy_and_destroy_elements(paquete, free);
-	eliminar_paquete(nuevo_paquete);
-}
-
-void inicializar_contexto(t_contexto_ejecucion *contexto)
-{
-	contexto->segmentos = list_create();
-
-	contexto->registros.pc = 0;
-	contexto->registros.ax = 0;
-	contexto->registros.bx = 0;
-	contexto->registros.cx = 0;
-	contexto->registros.dx = 0;
-	contexto->registros.eax = 0;
-	contexto->registros.ebx = 0;
-	contexto->registros.ecx = 0;
-	contexto->registros.edx = 0;
-	contexto->registros.si = 0;
-	contexto->registros.di = 0;
-}
-
-t_list *cargar_instrucciones(char *ruta_completa)
-{
-
-	FILE *archivo = fopen(ruta_completa, "r");
-	if (archivo == NULL)
-	{
-		log_error(logger, "No se pudo abrir el archivo %s", ruta_completa);
-		return NULL;
-	}
-
-	char buffer[256];
-
-	t_list *instrucciones = list_create();
-
-	while (fgets(buffer, sizeof(buffer), archivo) != NULL)
-	{
-		buffer[strcspn(buffer, "\n")] = '\0';
-		list_add(instrucciones, strdup(buffer));
-	}
-
-	fclose(archivo);
-	return instrucciones;
-}
-
-void responder_espacio_memoria(int conexion)
-{
-	t_list *paquete = recibir_paquete(conexion);
-
-	int *puntero_espacio_memoria = list_get(paquete, 0);
-	int espacio_memoria = *puntero_espacio_memoria;
-
-	int mock = obtener_espacio_memoria(espacio_memoria);
-
-	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_ESPACIO_MEMORIA);
-	agregar_a_paquete(nuevo_paquete, &mock, sizeof(int));
-	enviar_paquete(nuevo_paquete, conexion);
-
-	eliminar_paquete(nuevo_paquete);
-	list_destroy_and_destroy_elements(paquete, free);
-}
-
-int obtener_espacio_memoria(int espacio_memoria)
-{
-	return INT_MAX; // Mock
 }
