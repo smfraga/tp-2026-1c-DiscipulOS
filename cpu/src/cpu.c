@@ -22,26 +22,25 @@ int main(int argc, char *argv[])
 	free(archivo_log);
 	free(nombre_modulo);
 
-	sem_init(&sem_ejecutar, 0, 0);
 	pthread_mutex_init(&mutex_cpu, NULL);
 
 	int conexion_kernel_memory = conectar_con_modulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config);
 	int conexion_kernel_scheduler = conectar_con_modulo("IP_KERNEL_SCHEDULER", "PUERTO_KERNEL_SCHEDULER", config);
+	int conexion_interrupciones = conectar_con_modulo("IP_KERNEL_SCHEDULER", "PUERTO_INTERRUPCIONES", config);
 	int conexion_memory_stick = conectar_con_modulo("IP_MEMORY_STICK", "PUERTO_MEMORY_STICK", config);
 	log_debug(logger, "CPU %d conectada y esperando", id);
 
 	handshake(id, conexion_kernel_memory);
 	handshake(id, conexion_kernel_scheduler);
+	handshake(id, conexion_interrupciones);
 	handshake(id, conexion_memory_stick);
 
-	pthread_t hilo_scheduler;
-	pthread_create(&hilo_scheduler, NULL, escuchar_kernel_scheduler, &conexion_kernel_scheduler);
-	pthread_detach(hilo_scheduler);
+	pthread_t hilo_interrupciones;
+	pthread_create(&hilo_interrupciones, NULL, escuchar_interrupciones, &conexion_interrupciones);
+	pthread_detach(hilo_interrupciones);
 
-	informar_disponibilidad_cpu(conexion_kernel_scheduler, id);
 	ciclo_principal(conexion_kernel_scheduler, conexion_kernel_memory, id);
 
-	sem_destroy(&sem_ejecutar);
 	pthread_mutex_destroy(&mutex_cpu);
 	liberar_conexion(conexion_kernel_memory);
 	liberar_conexion(conexion_kernel_scheduler);
@@ -70,44 +69,26 @@ void informar_disponibilidad_cpu(int conexion_kernel_scheduler, int id)
 	log_debug(logger, "CPU %d esperando a recibir órdenes para ejecutar procesos...", id);
 }
 
-void *escuchar_kernel_scheduler(void *arg)
+void *escuchar_interrupciones(void *arg)
 {
 	int conexion = *(int *)arg;
 
 	while (1)
 	{
 		int cod_op = recibir_operacion(conexion);
-		int pid_recibido;
-		t_list *paquete_pid;
-		t_list *paquete_interrupcion;
-		// t_motivo_desalojo motivo_desalojo;
 
 		switch (cod_op)
 		{
-		case EJECUTAR_PROCESO:
-			// se recibe el PID del proceso que el Kernel Scheduler pretende ejecutar con su planificacion
-			paquete_pid = recibir_paquete(conexion);
-			pid_recibido = *(int *)list_get(paquete_pid, 0);
-			list_destroy_and_destroy_elements(paquete_pid, free);
-
-			log_debug(logger, "Orden recibida: Ejecutar PID %d", pid_recibido);
-
-			pthread_mutex_lock(&mutex_cpu);
-			pid_a_ejecutar = pid_recibido;
-			pthread_mutex_unlock(&mutex_cpu);
-
-			sem_post(&sem_ejecutar);
-			break;
 		case INTERRUPCION:
-			paquete_interrupcion = recibir_paquete(conexion);
-			pid_recibido = *(int *)list_get(paquete_interrupcion, 0);
-			// motivo_desalojo = *(t_motivo_desalojo*)list_get(paquete_interrupcion, 1);
+			t_list *paquete_interrupcion = recibir_paquete(conexion);
+			int pid_recibido = *(int *)list_get(paquete_interrupcion, 0);
+			// op_code motivo = *(op_code *)list_get(paquete_interrupcion, 1);
 
 			pthread_mutex_lock(&mutex_cpu);
 			if (pid_en_ejecucion == pid_recibido)
 			{
 				interrupcion_pendiente = true;
-				// motivo_actual_desalojo = motivo_desalojo;
+				// motivo_actual_interrupcion = motivo;
 			}
 			pthread_mutex_unlock(&mutex_cpu);
 
@@ -115,15 +96,14 @@ void *escuchar_kernel_scheduler(void *arg)
 			break;
 		case -1:
 		case 0:
-			log_error(logger, "Se perdió la conexión con el Kernel Scheduler.");
+			log_error(logger, "Se perdió la conexión con el puerto de interrupciones.");
 			pthread_mutex_lock(&mutex_cpu);
 			cpu_activa = false;
 			pthread_mutex_unlock(&mutex_cpu);
 
-			sem_post(&sem_ejecutar);
 			return NULL;
 		default:
-			log_warning(logger, "Operación desconocida del Kernel Scheduler.");
+			log_warning(logger, "Operación desconocida del canal de interrupciones.");
 			break;
 		}
 	}
@@ -533,9 +513,11 @@ void ejecutar_ciclo_instruccion(int pid, int conexion_kernel_memory, int conexio
 
 void ciclo_principal(int conexion_kernel_scheduler, int conexion_kernel_memory, int id)
 {
+	informar_disponibilidad_cpu(conexion_kernel_scheduler, id);
+
 	while (1)
 	{
-		sem_wait(&sem_ejecutar);
+		int cod_op = recibir_operacion(conexion_kernel_scheduler);
 
 		pthread_mutex_lock(&mutex_cpu);
 		if (!cpu_activa)
@@ -544,20 +526,31 @@ void ciclo_principal(int conexion_kernel_scheduler, int conexion_kernel_memory, 
 			log_warning(logger, "CPU %d desactivada", id);
 			break;
 		}
-		int pid = pid_a_ejecutar;
-		pid_en_ejecucion = pid;
-		interrupcion_pendiente = false;
-
-		pthread_mutex_unlock(&mutex_cpu);
-		// se solicita al Kernel Memory el contexto de ejecucion del proceso a ejecutar en base al PID recibido
-		solicitar_contexto_ejecucion(pid, conexion_kernel_memory);
-		// se realiza la ejecucion del ciclo de instruccion al obtener el contexto de ejecucion
-		ejecutar_ciclo_instruccion(pid, conexion_kernel_memory, conexion_kernel_scheduler);
-
-		pthread_mutex_lock(&mutex_cpu);
-		pid_en_ejecucion = -1;
 		pthread_mutex_unlock(&mutex_cpu);
 
-		informar_disponibilidad_cpu(conexion_kernel_scheduler, id);
+		if (cod_op == EJECUTAR_PROCESO) {
+			t_list *paquete_pid = recibir_paquete(conexion_kernel_scheduler);
+			int pid = *(int *)list_get(paquete_pid, 0);
+			list_destroy_and_destroy_elements(paquete_pid, free);
+
+			log_debug(logger, "Orden recibida: Ejecutar PID %d", pid);
+
+			pthread_mutex_lock(&mutex_cpu);
+			pid_en_ejecucion = pid;
+			interrupcion_pendiente = false;
+			pthread_mutex_unlock(&mutex_cpu);
+			// se solicita al Kernel Memory el contexto de ejecucion del proceso a ejecutar en base al PID recibido
+			solicitar_contexto_ejecucion(pid, conexion_kernel_memory);
+			// se realiza la ejecucion del ciclo de instruccion al obtener el contexto de ejecucion
+			ejecutar_ciclo_instruccion(pid, conexion_kernel_memory, conexion_kernel_scheduler);
+
+			pthread_mutex_lock(&mutex_cpu);
+			pid_en_ejecucion = -1;
+			pthread_mutex_unlock(&mutex_cpu);
+
+			informar_disponibilidad_cpu(conexion_kernel_scheduler, id);
+		} else {
+			log_warning(logger, "Se recibió un código de operación distinto a EJECUTAR_PROCESO");
+		}
 	}
 }

@@ -2,7 +2,6 @@
 
 t_registros registros;
 bool cpu_activa = true;
-sem_t sem_ejecutar;
 pthread_mutex_t mutex_cpu;
 int pid_a_ejecutar = -1;
 int pid_en_ejecucion = -1;
