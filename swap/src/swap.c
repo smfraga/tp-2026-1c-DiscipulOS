@@ -19,12 +19,13 @@ int main(int argc, char *argv[]) {
 
     logger = iniciar_logger("swap.log", "SWAP", log_level);
 
-    int fd_swap = open(swap_path, O_CREAT | O_RDWR, 0666); // O_CREAT: lo crea si no existe. O_RDWR: lectura/escritura. 0666: permisos
-    if (fd_swap == -1) {
-        log_error(logger, "No se pudo crear el archivo SWAP físico");
-        abort();
+    FILE *file_swap = fopen(swap_path, "r+b");  // Primero intentamos abrir para lectura/escritura ("r+b") sin borrarlo 
+        if (file_swap == NULL) {
+        file_swap = fopen(swap_path, "w+b"); // Si no existía, lo creamos forzosamente con ("w+b")
     }
-    ftruncate(fd_swap, tamanio_total);
+    ftruncate(fileno(file_swap), tamanio_total); 
+    // el archivo se crea con 0 bytes, entonces con esto se agranda el tamanio del archivo en 'tamanio_total'
+    // ftruncate necesita el int (File Descriptor), usamos fileno() para extraerlo del FILE*
 
     int conexion_kernel_memory = conectar_con_modulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config);
     log_info(logger, "## Conectado a Kernel Memory");
@@ -36,7 +37,7 @@ int main(int argc, char *argv[]) {
     liberar_conexion(conexion_kernel_memory);
     log_destroy(logger);
     config_destroy(config);
-    close(fd_swap);
+    fclose(file_swap);
 
     return 0;
 }
@@ -48,82 +49,6 @@ void handshake(int tamanio_bloque, int tamanio_total, int conexion)
     agregar_a_paquete(paquete, &tamanio_total, sizeof(int));
     enviar_paquete(paquete, conexion);
     eliminar_paquete(paquete);
-}
-
-void escribir_bloque(int conexion)
-{
-    t_list *datos_escritura = recibir_paquete(conexion);
-
-    int *num_bloque = list_get(datos_escritura, 0);
-    void *contenido = list_get(datos_escritura, 1);
-
-    log_info(logger, "## Escritura del bloque: %d", *num_bloque);
-
-    int fd = open(swap_path, O_WRONLY); // O_WRONLY = Write Only
-    if (fd < 0)
-    {
-        log_error(logger, "No se pudo abrir el archivo de swap: %s", swap_path);
-        list_destroy_and_destroy_elements(datos_escritura, free);
-        return;
-    }
-    
-    off_t offset = (off_t)(*num_bloque)* tamanio_bloque; // Calcula el offset, es decir, la posicion del archivo donde inicia la escritura
-    ssize_t escritos = pwrite(fd, contenido, tamanio_bloque, offset);
-    if (escritos != tamanio_bloque)
-    {
-        log_error(logger, "Escritura incompleta en bloque %d: %zd/%d bytes", *num_bloque, escritos, tamanio_bloque);
-        list_destroy_and_destroy_elements(datos_escritura, free);
-        close(fd);
-        return;
-    }
-    log_debug(logger, "## Bloque %d escrito correctamente", *num_bloque);
-
-    t_paquete *respuesta = crear_paquete(ESCRITURA_EXITOSA);
-    enviar_paquete(respuesta, conexion);
-    eliminar_paquete(respuesta);
-
-    list_destroy_and_destroy_elements(datos_escritura, free);
-    close(fd);
-}
-
-void leer_bloque(int conexion)
-{
-    t_list *datos_lectura = recibir_paquete(conexion);
-    int *num_bloque = list_get(datos_lectura, 0);
-
-    log_info(logger, "## Lectura del bloque: %d", *num_bloque);
-
-    int fd = open(swap_path, O_RDONLY); // O_RDONLY = Read Only
-    if (fd < 0)
-    {
-        log_error(logger, "No se pudo abrir el archivo de swap: %s", swap_path);
-        list_destroy_and_destroy_elements(datos_lectura, free);
-        return;
-    }
-    
-    off_t offset = (off_t)(*num_bloque) * tamanio_bloque;
-    
-    void *contenido_leido = malloc(tamanio_bloque);
-    
-    ssize_t leidos = pread(fd, contenido_leido, tamanio_bloque, offset);
-    if (leidos != tamanio_bloque)
-    {
-        log_error(logger, "Lectura incompleta en bloque %d: %zd/%d bytes", *num_bloque, leidos, tamanio_bloque);
-        free(contenido_leido);
-        close(fd);
-        list_destroy_and_destroy_elements(datos_lectura, free);
-        return;
-    }
-    log_debug(logger, "## Bloque %d leido correctamente", *num_bloque);
-
-    t_paquete *respuesta = crear_paquete(LECTURA_EXITOSA);
-    agregar_a_paquete(respuesta, contenido_leido, tamanio_bloque);
-    enviar_paquete(respuesta, conexion);
-    eliminar_paquete(respuesta);
-
-    free(contenido_leido);
-    close(fd);
-    list_destroy_and_destroy_elements(datos_lectura, free);
 }
 
 void recibirOperaciones(int conexion)
@@ -141,7 +66,89 @@ void recibirOperaciones(int conexion)
             leer_bloque(conexion);
             break;
         default:
-            break;
+            log_error(logger, "Se desconectó Kernel Memory. Apagando módulo.");
+            return;
         }
     }
+}
+
+void escribir_bloque(int conexion)
+{
+    t_list *paquete = recibir_paquete(conexion);
+
+    int *num_bloque = list_get(paquete, 0);
+    void *contenido = list_get(paquete, 1);
+
+    log_info(logger, "## Escritura del bloque: %d", *num_bloque);
+
+    FILE *file = fopen(swap_path, "r+b"); // "r+b" abre para lectura/escritura sin truncar (no borra lo que ya hay)
+    if (file == NULL)
+    {
+        log_error(logger, "No se pudo abrir el archivo de swap: %s", swap_path);
+        list_destroy_and_destroy_elements(paquete, free);
+        return;
+    }
+    
+    off_t offset = (off_t)(*num_bloque)* tamanio_bloque; // Calcula el offset, es decir, la posicion del archivo donde inicia la escritura
+
+    fseek(file, offset, SEEK_SET); // fseek mueve el cursor hasta el offset deseado
+
+    size_t escritos = fwrite(contenido, 1, tamanio_bloque, file);
+    if (escritos != tamanio_bloque)
+    {
+        log_error(logger, "Escritura incompleta en bloque %d: %zu/%d bytes", *num_bloque, escritos, tamanio_bloque);
+        list_destroy_and_destroy_elements(paquete, free);
+        fclose(file);
+        return;
+    }
+    log_debug(logger, "## Bloque %d escrito correctamente", *num_bloque);
+
+    t_paquete *respuesta = crear_paquete(ESCRITURA_EXITOSA);
+    enviar_paquete(respuesta, conexion);
+    eliminar_paquete(respuesta);
+
+    list_destroy_and_destroy_elements(paquete, free);
+    fclose(file);
+}
+
+void leer_bloque(int conexion)
+{
+    t_list *paquete = recibir_paquete(conexion);
+    int *num_bloque = list_get(paquete, 0);
+
+    log_info(logger, "## Lectura del bloque: %d", *num_bloque);
+
+    FILE *file = fopen(swap_path, "rb"); // "rb" = Read Binary (solo lectura)
+    if (file == NULL)
+    {
+        log_error(logger, "No se pudo abrir el archivo de swap: %s", swap_path);
+        list_destroy_and_destroy_elements(paquete, free);
+        return;
+    }
+    
+    off_t offset = (off_t)(*num_bloque) * tamanio_bloque;
+
+    fseek(file, offset, SEEK_SET); // fseek mueve el cursor hasta el offset deseado
+    
+    void *contenido_leido = malloc(tamanio_bloque);
+    
+    size_t leidos = fread(contenido_leido, 1, tamanio_bloque, file);
+    if (leidos != tamanio_bloque)
+    {
+        log_error(logger, "Lectura incompleta en bloque %d: %zu/%d bytes", *num_bloque, leidos, tamanio_bloque);
+        free(contenido_leido);
+        fclose(file);
+        list_destroy_and_destroy_elements(paquete, free);
+        return;
+    }
+    log_debug(logger, "Bloque %d leido correctamente", *num_bloque);
+
+    t_paquete *respuesta = crear_paquete(LECTURA_EXITOSA);
+    agregar_a_paquete(respuesta, contenido_leido, tamanio_bloque);
+    enviar_paquete(respuesta, conexion);
+    eliminar_paquete(respuesta);
+
+    free(contenido_leido);
+    fclose(file);
+    list_destroy_and_destroy_elements(paquete, free);
 }
