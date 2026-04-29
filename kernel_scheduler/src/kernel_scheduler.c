@@ -19,6 +19,9 @@ pthread_mutex_t mutex_lista_cpu;
 pthread_mutex_t mutex_conexion_memory;
 sem_t sem_respuesta_crear_proceso;
 int conexion_kernel_memory;
+sem_t sem_cpus_libres;
+char *algoritmo_planificacion;
+int quantum_rr;
 
 int main(int argc, char *argv[])
 {
@@ -43,6 +46,11 @@ int main(int argc, char *argv[])
 	pthread_mutex_init(&mutex_lista_cpu, NULL);
 	pthread_mutex_init(&mutex_conexion_memory, NULL);
 	sem_init(&sem_respuesta_crear_proceso, 0, 0);
+	sem_init(&sem_cpus_libres, 0, 0);
+
+	char *alg_temp = config_get_string_value(config, "PLANIFICATION_ALGORITHM");
+	algoritmo_planificacion = string_duplicate(alg_temp);
+	quantum_rr = config_get_int_value(config, "RR_QUANTUM");
 
 	logger = iniciar_logger("kernel_scheduler.log", "KERNEL_SCHEDULER", log_level);
 
@@ -89,11 +97,13 @@ int main(int argc, char *argv[])
 	list_destroy_and_destroy_elements(lista_conexiones_io, free);
 	list_destroy_and_destroy_elements(estado_ready, destruir_proceso);
 	pthread_mutex_destroy(&mutex_estado_ready);
-    pthread_mutex_destroy(&mutex_lista_cpu);
-    pthread_mutex_destroy(&mutex_conexion_memory);
-    sem_destroy(&sem_ready);
+	pthread_mutex_destroy(&mutex_lista_cpu);
+	pthread_mutex_destroy(&mutex_conexion_memory);
+	sem_destroy(&sem_ready);
 	log_destroy(logger);
 	config_destroy(config);
+	sem_destroy(&sem_cpus_libres);
+	free(algoritmo_planificacion);
 
 	return 0;
 }
@@ -128,24 +138,50 @@ void *planificador_corto_plazo(void *arg)
 {
 	while (1)
 	{
-
+		// esperamos proceso y CPU libre
 		sem_wait(&sem_ready);
+		sem_wait(&sem_cpus_libres);
 
-		pthread_mutex_lock(&mutex_estado_ready);
-		t_proceso *proceso_a_ejecutar = list_remove(estado_ready, 0);
-		pthread_mutex_unlock(&mutex_estado_ready);
+		t_proceso *proceso_a_ejecutar = obtener_siguiente_proceso_ready();
 
-		// aca iria toda la logica de plani
+		// marco cpu ocupada
+		int id_cpu;
+		int socket_cpu = obtener_y_ocupar_cpu(&id_cpu, proceso_a_ejecutar);
 
-		// proceso_a_ejecutar->estado = EXEC;
-
-		// 4. Log obligatorio de la cátedra
+		proceso_a_ejecutar->estado = EXEC;
 		log_info(logger, "## (%d) Pasa del estado READY al estado EXEC", proceso_a_ejecutar->pid);
+
+		// ENVÍO EL PROCESO A LA CPU
+
+		t_paquete *paquete_cpu = crear_paquete(EJECUTAR_PROCESO);
+		agregar_a_paquete(paquete_cpu, &(proceso_a_ejecutar->pid), sizeof(int));
+
+		enviar_paquete(paquete_cpu, socket_cpu);
+		eliminar_paquete(paquete_cpu);
+
+		// 6. Bifurcación de Algoritmos
+		if (strcmp(algoritmo_planificacion, "FIFO") == 0)
+		{
+			// En FIFO, el hilo del PCP no hace nada más.
+			// Vuelve a empezar el while y deja que la CPU trabaje tranquila hasta que mande un IO o termine.
+		}
+		else if (strcmp(algoritmo_planificacion, "RR") == 0)
+		{
+			// Creamos la cajita en memoria dinámica para el hilo
+			t_args_quantum *args_q = malloc(sizeof(t_args_quantum));
+			args_q->id_cpu = id_cpu;
+			args_q->socket_cpu = socket_cpu;
+			args_q->pid_esperado = proceso_a_ejecutar->pid;
+
+			// Lanzamos el hilo policía del tiempo
+			pthread_t hilo_q;
+			pthread_create(&hilo_q, NULL, hilo_cronometro_rr, args_q);
+			pthread_detach(hilo_q); // Lo detachamos para que muera solo al terminar
+		}
 	}
 
 	return NULL;
 }
-
 void *atender_cpu(void *conexion)
 {
 	int conex_cpu = *(int *)conexion;
@@ -262,19 +298,130 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 			break;
 
 		case CPU_DISPONIBLE:
-			
+
 			paquete = recibir_paquete(conexion);
 			marcar_cpu_libre(id_cpu);
 
-			log_debug(logger, "## CPU %d se reportó como DISPONIBLE", id_cpu); 
+			log_debug(logger, "## CPU %d se reportó como DISPONIBLE", id_cpu);
 
-			
 			list_destroy_and_destroy_elements(paquete, free);
 
-			// --- ALERTA DE SPOILER PARA EL PLANIFICADOR DE CORTO PLAZO ---
-			// Aca muy pronto vas a tener que agregar un: sem_post(&sem_cpus_libres);
-			// -------------------------------------------------------------
+			sem_post(&sem_cpus_libres);
 			break;
+
+		case EXIT:
+		{
+
+			paquete = recibir_paquete(conexion);
+			list_destroy_and_destroy_elements(paquete, free);
+
+			// Liberamos la CPU
+			t_proceso *proceso_terminado = liberar_cpu_y_obtener_proceso(id_cpu);
+
+			// 3. Avisamos que hay una CPU libre de nuevo para el PCP
+			sem_post(&sem_cpus_libres);
+
+			// 4. Lógica de EXIT
+			proceso_terminado->estado = ESTADO_EXIT;
+			log_info(logger, "## (%d) finalizó su ejecución con motivo de SUCCESS", proceso_terminado->pid);
+
+			// Faltaría avisarle al Kernel Memory que libere la memoria, etc.
+			break;
+		}
+		case SLEEP:
+		{
+			paquete = recibir_paquete(conexion);
+			int tiempo_sleep = *(int *)list_get(paquete, 0); // Lo que mande la CPU
+			list_destroy_and_destroy_elements(paquete, free);
+
+			t_proceso *proceso_bloqueado = liberar_cpu_y_obtener_proceso(id_cpu);
+			sem_post(&sem_cpus_libres);
+
+			proceso_bloqueado->estado = BLOCK;
+			log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", proceso_bloqueado->pid);
+
+			// Acá mandarías el proceso al hilo del IO Sleep
+			break;
+		}
+		case STDIN:
+		{
+			// 1. Recibimos los datos de la CPU y limpiamos el socket
+			paquete = recibir_paquete(conexion);
+			// Asumo que el registro de dirección y tamaño son uint32_t o int, castealo según cómo lo mandes
+			uint32_t direccion_logica = *(uint32_t *)list_get(paquete, 0);
+			uint32_t tamanio_a_leer = *(uint32_t *)list_get(paquete, 1);
+			list_destroy_and_destroy_elements(paquete, free);
+
+			// 2. Liberamos la CPU para que atienda otro proceso
+			t_proceso *proceso_stdin = liberar_cpu_y_obtener_proceso(id_cpu);
+			sem_post(&sem_cpus_libres);
+
+			// 3. Cambiamos el estado y tiramos los logs obligatorios de la cátedra
+			proceso_stdin->estado = BLOCK;
+			log_info(logger, "## (%d) - Solicitó syscall: STDIN", proceso_stdin->pid);
+			log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", proceso_stdin->pid);
+
+			// --- PRÓXIMAMENTE: Lógica de STDIN ---
+			// Paso A: Mandar paquete a la interfaz IO correspondiente con el tamaño a leer.
+			// Paso B: Esperar que el hilo de IO reciba el texto tipeado por el usuario.
+			// Paso C: Mandar paquete a Kernel Memory para escribir ese texto en 'direccion_logica'.
+			// Paso D: Al recibir el OK de memoria, pasar el proceso a READY y hacer sem_post(&sem_ready).
+			break;
+		}
+
+		case STDOUT:
+		{
+			// 1. Recibimos los datos de la CPU y limpiamos el socket
+			paquete = recibir_paquete(conexion);
+			uint32_t direccion_logica = *(uint32_t *)list_get(paquete, 0);
+			uint32_t tamanio_a_imprimir = *(uint32_t *)list_get(paquete, 1);
+			list_destroy_and_destroy_elements(paquete, free);
+
+			// 2. Liberamos la CPU para que atienda otro proceso
+			t_proceso *proceso_stdout = liberar_cpu_y_obtener_proceso(id_cpu);
+			sem_post(&sem_cpus_libres);
+
+			// 3. Cambiamos el estado y tiramos los logs obligatorios de la cátedra
+			proceso_stdout->estado = BLOCK;
+			log_info(logger, "## (%d) - Solicitó syscall: STDOUT", proceso_stdout->pid);
+			log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", proceso_stdout->pid);
+
+			// --- PRÓXIMAMENTE: Lógica de STDOUT ---
+			// Paso A: Mandar paquete a Kernel Memory pidiendo 'tamanio_a_imprimir' bytes desde 'direccion_logica'.
+			// Paso B: Esperar que Kernel Memory conteste con la cadena de texto.
+			// Paso C: Mandar paquete a la interfaz IO con ese texto para que lo muestre por pantalla.
+			// Paso D: Al recibir el OK de la IO, pasar el proceso a READY y hacer sem_post(&sem_ready).
+			break;
+		}
+			// Adentro de tu switch(cod_op) en recibir_operaciones_cpu:
+
+		case FIN_QUANTUM:
+		{
+			// 1. Limpiamos el socket recibiendo el paquete (CPU te manda el PID adentro)
+			paquete = recibir_paquete(conexion);
+			// int pid_devuelto = *(int*)list_get(paquete, 0); // Por si lo querés usar
+			list_destroy_and_destroy_elements(paquete, free);
+
+			// 2. Desvinculamos al proceso de la butaca de la CPU
+			t_proceso *proceso_desalojado = liberar_cpu_y_obtener_proceso(id_cpu);
+
+			// 3. ¡Habilitamos la CPU para el próximo cliente!
+			sem_post(&sem_cpus_libres);
+
+			// 4. Log obligatorio de la cátedra para el desalojo[cite: 7]
+			log_info(logger, "## (%d) - Desalojado por fin de quantum", proceso_desalojado->pid);
+
+			// 5. Cambiamos el estado y lo mandamos al fondo de la cola READY
+			proceso_desalojado->estado = READY;
+			pthread_mutex_lock(&mutex_estado_ready);
+			list_add(estado_ready, proceso_desalojado);
+			pthread_mutex_unlock(&mutex_estado_ready);
+
+			// 6. ¡Tocamos la campana! Le avisamos al PCP que hay un proceso esperando
+			sem_post(&sem_ready);
+
+			break;
+		}
 		case -1:
 			log_error(logger, "CPU %d desconectado", id_cpu);
 			sacar_cpu_de_lista_por_id(id_cpu);
@@ -345,6 +492,11 @@ void sacar_cpu_de_lista_por_id(int id_cpu)
 
 		if (cpu_actual->id == id_cpu)
 		{
+			// Si la CPU que se desconectó estaba libre, bajamos el contador
+			if (cpu_actual->ocupada == false)
+			{
+				sem_trywait(&sem_cpus_libres);
+			}
 
 			list_remove(lista_conexiones_cpu, i);
 			free(cpu_actual);
@@ -399,4 +551,122 @@ void marcar_cpu_libre(int id_cpu)
 		}
 	}
 	pthread_mutex_unlock(&mutex_lista_cpu);
+}
+
+int obtener_y_ocupar_cpu(int *id_cpu, t_proceso *proceso)
+{
+	int socket_cpu = -1;
+
+	pthread_mutex_lock(&mutex_lista_cpu);
+
+	for (int i = 0; i < list_size(lista_conexiones_cpu); i++)
+	{
+		conexion_cpu *cpu_actual = list_get(lista_conexiones_cpu, i);
+
+		if (cpu_actual->ocupada == false)
+		{
+			cpu_actual->ocupada = true;
+			cpu_actual->proceso_actual = proceso; // ¡Le asignamos el proceso a esta CPU!
+			socket_cpu = cpu_actual->conexion;
+			*id_cpu = cpu_actual->id;
+			break;
+		}
+	}
+
+	pthread_mutex_unlock(&mutex_lista_cpu);
+
+	return socket_cpu;
+}
+
+t_proceso *obtener_siguiente_proceso_ready()
+{
+	t_proceso *proceso_elegido = NULL;
+
+	pthread_mutex_lock(&mutex_estado_ready);
+
+	if (strcmp(algoritmo_planificacion, "FIFO") == 0 || strcmp(algoritmo_planificacion, "RR") == 0)
+	{
+		// Para FIFO y RR, usamos una única lista y sacamos el primero que llegó
+		proceso_elegido = list_remove(estado_ready, 0);
+	}
+	else if (strcmp(algoritmo_planificacion, "CMN") == 0)
+	{
+		// --- PRÓXIMAMENTE: LÓGICA COLAS MULTINIVEL ---
+		// Acá vas a tener que recorrer tu lista buscando el proceso con la prioridad
+		// más alta (0, 1, 2...), o si armas un array de colas, sacar de la cola correcta.
+		// Por ahora lo dejamos preparado:
+		// proceso_elegido = extraer_segun_prioridad(estado_ready);
+	}
+
+	pthread_mutex_unlock(&mutex_estado_ready);
+
+	return proceso_elegido;
+}
+
+t_proceso *liberar_cpu_y_obtener_proceso(int id_cpu)
+{
+	t_proceso *proceso_retornado = NULL;
+
+	pthread_mutex_lock(&mutex_lista_cpu);
+	for (int i = 0; i < list_size(lista_conexiones_cpu); i++)
+	{
+		conexion_cpu *cpu = list_get(lista_conexiones_cpu, i);
+		if (cpu->id == id_cpu)
+		{
+			cpu->ocupada = false;
+			proceso_retornado = cpu->proceso_actual;
+			cpu->proceso_actual = NULL; // Limpiamos la silla
+			break;
+		}
+	}
+	pthread_mutex_unlock(&mutex_lista_cpu);
+
+	return proceso_retornado;
+}
+void *hilo_cronometro_rr(void *args)
+{
+	t_args_quantum *arg = (t_args_quantum *)args;
+
+	usleep(quantum_rr * 1000);
+
+	bool sigue_corriendo = false;
+
+	pthread_mutex_lock(&mutex_lista_cpu);
+	for (int i = 0; i < list_size(lista_conexiones_cpu); i++)
+	{
+		conexion_cpu *cpu = list_get(lista_conexiones_cpu, i);
+
+		// Buscamos nuestra CPU específica
+		if (cpu->id == arg->id_cpu && cpu->ocupada == true && cpu->proceso_actual != NULL)
+		{
+			// Verificamos si el que está sentado es el mismo PID que mandamos a correr
+			if (cpu->proceso_actual->pid == arg->pid_esperado)
+			{
+				sigue_corriendo = true;
+			}
+		}
+	}
+	pthread_mutex_unlock(&mutex_lista_cpu);
+
+	// 3. Si sigue corriendo en ESA CPU, lo interrumpimos
+	if (sigue_corriendo)
+	{
+		log_debug(logger, "Terminó el Quantum. Enviando INTERRUPCION a CPU %d (PID: %d)", arg->id_cpu, arg->pid_esperado);
+
+		t_paquete *paquete_int = crear_paquete(INTERRUPCION);
+
+		// A. Le mandamos a la CPU a qué PID va dirigida la interrupción
+		agregar_a_paquete(paquete_int, &(arg->pid_esperado), sizeof(int));
+
+		// B. Le mandamos el MOTIVO de la interrupción (Nuevo acuerdo con CPU)
+		op_code motivo = FIN_QUANTUM;
+		agregar_a_paquete(paquete_int, &motivo, sizeof(op_code));
+
+		enviar_paquete(paquete_int, arg->socket_cpu);
+		eliminar_paquete(paquete_int);
+	}
+
+	// Limpiamos la memoria de la cajita que hicimos con malloc y morimos en paz
+	free(arg);
+	return NULL;
 }
