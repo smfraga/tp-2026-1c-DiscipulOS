@@ -17,6 +17,7 @@ pthread_t hilo_plp;
 pthread_t hilo_memory;
 pthread_mutex_t mutex_lista_cpu;
 pthread_mutex_t mutex_conexion_memory;
+pthread_mutex_t mutex_lista_io;
 sem_t sem_respuesta_crear_proceso;
 int conexion_kernel_memory;
 sem_t sem_cpus_libres;
@@ -39,6 +40,7 @@ int main(int argc, char *argv[])
 	t_log_level log_level = procesar_log_level(config);
 	estado_new = queue_create();
 	pthread_mutex_init(&mutex_estado_new, NULL);
+	pthread_mutex_init(&mutex_lista_io, NULL);
 	sem_init(&sem_hay_en_estado_new, 0, 0);
 	estado_ready = list_create();
 	pthread_mutex_init(&mutex_estado_ready, NULL);
@@ -207,15 +209,25 @@ void *atender_cpu(void *conexion)
 	return NULL;
 }
 
-void *atender_io(void *conexion)
+void *atender_io(void *arg)
 {
-	int conexion_io = *(int *)conexion;
 
-	list_add(lista_conexiones_io, &conexion_io); // ver q poner dsp
+	int conexion_io_socket = *(int *)arg;
+	free(arg);
+
+	t_list *paquete_handshake = recibir_paquete(conexion_io_socket);
+	t_tipo_io tipo_del_modulo = *(t_tipo_io *)list_get(paquete_handshake, 0);
+	list_destroy_and_destroy_elements(paquete_handshake, free);
+
+	registrar_nuevo_io(conexion_io_socket, tipo_del_modulo);
+
+	recibir_respuestas_io(conexion_io_socket);
+
+	log_warning(logger, "El Módulo IO (Socket %d) se ha desconectado", conexion_io_socket);
+	liberar_conexion(conexion_io_socket);
 
 	return NULL;
 }
-
 void esperar_conexiones(int server_fd)
 {
 	while (true)
@@ -331,7 +343,8 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 		case SLEEP:
 		{
 			paquete = recibir_paquete(conexion);
-			int tiempo_sleep = *(int *)list_get(paquete, 0); // Lo que mande la CPU
+
+			int tiempo_sleep = *(int *)list_get(paquete, 0);
 			list_destroy_and_destroy_elements(paquete, free);
 
 			t_proceso *proceso_bloqueado = liberar_cpu_y_obtener_proceso(id_cpu);
@@ -340,7 +353,38 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 			proceso_bloqueado->estado = BLOCK;
 			log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", proceso_bloqueado->pid);
 
-			// Acá mandarías el proceso al hilo del IO Sleep
+			int socket_io_sleep = -1;
+
+			pthread_mutex_lock(&mutex_lista_io);
+			for (int i = 0; i < list_size(lista_conexiones_io); i++)
+			{
+				conexion_io *io = list_get(lista_conexiones_io, i);
+				if (io->tipo == SLEEP)
+				{
+					socket_io_sleep = io->conexion;
+					break;
+				}
+			}
+			pthread_mutex_unlock(&mutex_lista_io);
+
+			if (socket_io_sleep != -1)
+			{
+				t_paquete *paquete_io = crear_paquete(SLEEP);
+
+				agregar_a_paquete(paquete_io, &(proceso_bloqueado->pid), sizeof(int));
+				agregar_a_paquete(paquete_io, &tiempo_sleep, sizeof(int));
+
+				enviar_paquete(paquete_io, socket_io_sleep);
+				eliminar_paquete(paquete_io);
+
+				// --- PRÓXIMAMENTE: PLANIFICADOR MEDIANO PLAZO ---
+				// Acá lanzaríamos el hilo detachado que cuenta el SUSPENSION_TIMEOUT
+			}
+			else
+			{
+				log_error(logger, "¡Catástrofe! No hay un Módulo IO conectado con el tipo SLEEP.");
+			}
+
 			break;
 		}
 		case STDIN:
@@ -669,4 +713,60 @@ void *hilo_cronometro_rr(void *args)
 	// Limpiamos la memoria de la cajita que hicimos con malloc y morimos en paz
 	free(arg);
 	return NULL;
+}
+
+void registrar_nuevo_io(int socket, t_tipo_io tipo)
+{
+	conexion_io *nuevo_io = malloc(sizeof(conexion_io));
+	nuevo_io->conexion = socket;
+	nuevo_io->tipo = tipo;
+
+	pthread_mutex_lock(&mutex_lista_io);
+	list_add(lista_conexiones_io, nuevo_io);
+	pthread_mutex_unlock(&mutex_lista_io);
+
+	log_info(logger, "Módulo IO conectado y registrado exitosamente. Tipo: %d", tipo);
+}
+
+void recibir_respuestas_io(int socket)
+{
+	while (1)
+	{
+		int operacion_vuelta = recibir_operacion(socket);
+
+		if (operacion_vuelta == -1)
+		{
+			log_error(logger, "El Módulo IO se desconectó de forma inesperada.");
+			break; // Corta el while y vuelve a la función padre para limpiar
+		}
+
+		switch (operacion_vuelta)
+		{
+		case SLEEP:
+		{
+			t_list *paquete_respuesta = recibir_paquete(socket);
+			int pid_despierto = *(int *)list_get(paquete_respuesta, 0);
+			list_destroy_and_destroy_elements(paquete_respuesta, free);
+
+			log_info(logger, "El Módulo IO terminó de dormir al PID: %d", pid_despierto);
+
+			// A. TENÉS QUE BUSCAR EL PROCESO
+			// t_proceso* proceso_a_despertar = buscar_proceso_por_pid(pid_despierto);
+
+			// --- B. LO MANDAMOS DE VUELTA AL RUEDO (READY) ---
+			// proceso_a_despertar->estado = READY;
+			// log_info(logger, "## (%d) Pasa del estado BLOCK al estado READY", pid_despierto);
+			// pthread_mutex_lock(&mutex_estado_ready);
+			// list_add(estado_ready, proceso_a_despertar);
+			// pthread_mutex_unlock(&mutex_estado_ready);
+
+			// C. LE AVISAMOS AL PLANIFICADOR CORTO PLAZO
+			// sem_post(&sem_ready);
+
+			break;
+		}
+
+			// Próximamente: case STDOUT y case STDIN cuando devuelvan su info
+		}
+	}
 }

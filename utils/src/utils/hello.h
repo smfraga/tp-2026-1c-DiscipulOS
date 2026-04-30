@@ -130,6 +130,13 @@ typedef enum
     SWAP
 } modulo_code;
 
+typedef enum
+{
+    STDIN,
+    STDOUT,
+    SLEEP
+} t_tipo_io;
+
 /*-------------------------------- SERVIDOR ---------------------------------*/
 int iniciar_servidor(char *puerto);
 int esperar_cliente(int socket_servidor);

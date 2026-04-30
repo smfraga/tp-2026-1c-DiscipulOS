@@ -22,10 +22,12 @@ extern pthread_mutex_t mutex_lista_cpu;
 extern pthread_mutex_t mutex_conexion_memory;
 
 extern sem_t sem_cpus_libres;
-extern char* algoritmo_planificacion;
+extern char *algoritmo_planificacion;
 extern int quantum_rr;
+extern pthread_mutex_t mutex_lista_io;
 
-typedef struct {
+typedef struct
+{
     int id_cpu;
     int socket_cpu;
     int pid_esperado;
@@ -38,6 +40,12 @@ typedef struct
     bool ocupada;
     t_proceso *proceso_actual;
 } conexion_cpu;
+
+typedef struct
+{
+    int conexion;
+    t_tipo_io tipo;
+} conexion_io;
 
 typedef enum
 {
@@ -68,11 +76,11 @@ void recibir_operaciones_cpu(int conexion, int id_cpu);
 void *planificador_largo_plazo(void *arg);
 void *escuchar_kernel_memory(void *arg);
 void *planificador_corto_plazo(void *arg);
-void agregar_cpu_a_lista(conexion_cpu*);
+void agregar_cpu_a_lista(conexion_cpu *);
 void sacar_cpu_de_lista_por_id(int id_cpu);
 int obtener_grado_multiprocesamiento_actual();
 void enviar_nuevo_proceso_a_km(t_proceso *proceso);
 void marcar_cpu_libre(int id_cpu);
 int obtener_y_ocupar_cpu(int *id_cpu, t_proceso *proceso);
-t_proceso* obtener_siguiente_proceso_ready();
-t_proceso* liberar_cpu_y_obtener_proceso(int id_cpu);
+t_proceso *obtener_siguiente_proceso_ready();
+t_proceso *liberar_cpu_y_obtener_proceso(int id_cpu);
