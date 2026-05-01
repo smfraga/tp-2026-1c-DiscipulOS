@@ -41,12 +41,21 @@ typedef struct
     t_proceso *proceso_actual;
 } conexion_cpu;
 
-typedef struct
-{
+typedef struct {
+    t_proceso *proceso;
+    op_code operacion;         
+    int tiempo_sleep;          
+    uint32_t direccion_logica; 
+    int tamanio;              
+} t_peticion_io;
+
+typedef struct {
     int conexion;
     t_tipo_io tipo;
+    bool ocupada;
+    t_peticion_io *peticion_actual; 
+    t_queue *cola_peticiones;      
 } conexion_io;
-
 typedef enum
 {
     NEW,
@@ -84,3 +93,8 @@ void marcar_cpu_libre(int id_cpu);
 int obtener_y_ocupar_cpu(int *id_cpu, t_proceso *proceso);
 t_proceso *obtener_siguiente_proceso_ready();
 t_proceso *liberar_cpu_y_obtener_proceso(int id_cpu);
+void *hilo_cronometro_rr(void *args);
+void registrar_nuevo_io(int socket, t_tipo_io tipo);
+void recibir_respuestas_io(int socket);
+void mandar_o_encolar_io(t_peticion_io *nueva_peticion);
+void despachar_siguiente_peticion_io(conexion_io *io);

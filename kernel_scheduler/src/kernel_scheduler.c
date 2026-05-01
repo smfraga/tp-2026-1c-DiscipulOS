@@ -343,7 +343,6 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 		case SLEEP:
 		{
 			paquete = recibir_paquete(conexion);
-
 			int tiempo_sleep = *(int *)list_get(paquete, 0);
 			list_destroy_and_destroy_elements(paquete, free);
 
@@ -353,38 +352,15 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 			proceso_bloqueado->estado = BLOCK;
 			log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", proceso_bloqueado->pid);
 
-			int socket_io_sleep = -1;
+			t_peticion_io *peticion = malloc(sizeof(t_peticion_io));
+			peticion->proceso = proceso_bloqueado;
+			peticion->operacion = SLEEP;
+			peticion->tiempo_sleep = tiempo_sleep;
 
-			pthread_mutex_lock(&mutex_lista_io);
-			for (int i = 0; i < list_size(lista_conexiones_io); i++)
-			{
-				conexion_io *io = list_get(lista_conexiones_io, i);
-				if (io->tipo == SLEEP)
-				{
-					socket_io_sleep = io->conexion;
-					break;
-				}
-			}
-			pthread_mutex_unlock(&mutex_lista_io);
+			
+			mandar_o_encolar_io(peticion);
 
-			if (socket_io_sleep != -1)
-			{
-				t_paquete *paquete_io = crear_paquete(SLEEP);
-
-				agregar_a_paquete(paquete_io, &(proceso_bloqueado->pid), sizeof(int));
-				agregar_a_paquete(paquete_io, &tiempo_sleep, sizeof(int));
-
-				enviar_paquete(paquete_io, socket_io_sleep);
-				eliminar_paquete(paquete_io);
-
-				// --- PRÓXIMAMENTE: PLANIFICADOR MEDIANO PLAZO ---
-				// Acá lanzaríamos el hilo detachado que cuenta el SUSPENSION_TIMEOUT
-			}
-			else
-			{
-				log_error(logger, "¡Catástrofe! No hay un Módulo IO conectado con el tipo SLEEP.");
-			}
-
+			// --- PRÓXIMAMENTE: PLANIFICADOR MEDIANO PLAZO ---
 			break;
 		}
 		case STDIN:
@@ -667,6 +643,7 @@ t_proceso *liberar_cpu_y_obtener_proceso(int id_cpu)
 
 	return proceso_retornado;
 }
+
 void *hilo_cronometro_rr(void *args)
 {
 	t_args_quantum *arg = (t_args_quantum *)args;
@@ -720,6 +697,9 @@ void registrar_nuevo_io(int socket, t_tipo_io tipo)
 	conexion_io *nuevo_io = malloc(sizeof(conexion_io));
 	nuevo_io->conexion = socket;
 	nuevo_io->tipo = tipo;
+	nuevo_io->ocupada = false;
+	nuevo_io->peticion_actual = NULL;
+	nuevo_io->cola_peticiones = queue_create(); // ¡Nace la cola del dispositivo!
 
 	pthread_mutex_lock(&mutex_lista_io);
 	list_add(lista_conexiones_io, nuevo_io);
@@ -727,7 +707,6 @@ void registrar_nuevo_io(int socket, t_tipo_io tipo)
 
 	log_info(logger, "Módulo IO conectado y registrado exitosamente. Tipo: %d", tipo);
 }
-
 void recibir_respuestas_io(int socket)
 {
 	while (1)
@@ -736,37 +715,185 @@ void recibir_respuestas_io(int socket)
 
 		if (operacion_vuelta == -1)
 		{
-			log_error(logger, "El Módulo IO se desconectó de forma inesperada.");
-			break; // Corta el while y vuelve a la función padre para limpiar
+			log_error(logger, "El Módulo IO se desconectó.");
+			break;
 		}
+
+		// BUSCAMOS A QUÉ IO CORRESPONDE ESTE SOCKET
+		pthread_mutex_lock(&mutex_lista_io);
+		conexion_io *io_actual = NULL;
+		for (int i = 0; i < list_size(lista_conexiones_io); i++)
+		{
+			conexion_io *io = list_get(lista_conexiones_io, i);
+			if (io->conexion == socket)
+			{
+				io_actual = io;
+				break;
+			}
+		}
+
+		// Si por algún motivo no hay petición actual o no se encontró el IO, evitamos el SegFault
+		if (io_actual == NULL || io_actual->peticion_actual == NULL)
+		{
+			pthread_mutex_unlock(&mutex_lista_io);
+			continue;
+		}
+
+		// Rescatamos los datos que guardamos en la orden de trabajo antes de mandarla
+		t_proceso *proceso_trabajando = io_actual->peticion_actual->proceso;
 
 		switch (operacion_vuelta)
 		{
 		case SLEEP:
 		{
 			t_list *paquete_respuesta = recibir_paquete(socket);
-			int pid_despierto = *(int *)list_get(paquete_respuesta, 0);
-			list_destroy_and_destroy_elements(paquete_respuesta, free);
+			list_destroy_and_destroy_elements(paquete_respuesta, free); // El PID ya lo tenemos en proceso_trabajando
 
-			log_info(logger, "El Módulo IO terminó de dormir al PID: %d", pid_despierto);
+			log_info(logger, "El Módulo IO terminó de dormir al PID: %d", proceso_trabajando->pid);
 
-			// A. TENÉS QUE BUSCAR EL PROCESO
-			// t_proceso* proceso_a_despertar = buscar_proceso_por_pid(pid_despierto);
+			// 1. Despertamos al proceso y lo mandamos a la pista[cite: 9]
+			proceso_trabajando->estado = READY;
+			log_info(logger, "## (%d) Pasa del estado BLOCK al estado READY", proceso_trabajando->pid);
 
-			// --- B. LO MANDAMOS DE VUELTA AL RUEDO (READY) ---
-			// proceso_a_despertar->estado = READY;
-			// log_info(logger, "## (%d) Pasa del estado BLOCK al estado READY", pid_despierto);
-			// pthread_mutex_lock(&mutex_estado_ready);
-			// list_add(estado_ready, proceso_a_despertar);
-			// pthread_mutex_unlock(&mutex_estado_ready);
+			pthread_mutex_lock(&mutex_estado_ready);
+			list_add(estado_ready, proceso_trabajando);
+			pthread_mutex_unlock(&mutex_estado_ready);
+			sem_post(&sem_ready);
 
-			// C. LE AVISAMOS AL PLANIFICADOR CORTO PLAZO
-			// sem_post(&sem_ready);
+			// 2. Rompemos la orden de trabajo terminada
+			free(io_actual->peticion_actual);
 
+			// 3. ¡Que pase el que sigue!
+			despachar_siguiente_peticion_io(io_actual);
 			break;
 		}
 
-			// Próximamente: case STDOUT y case STDIN cuando devuelvan su info
+		case STDIN:
+		{
+			t_list *paquete_respuesta = recibir_paquete(socket);
+			char *texto_leido = (char *)list_get(paquete_respuesta, 1);
+
+			// 1. Rescatamos mágicamente la dirección lógica y el tamaño de nuestra estructura
+			uint32_t dir_logica = io_actual->peticion_actual->direccion_logica;
+			int tam_a_escribir = io_actual->peticion_actual->tamanio;
+
+			// 2. Le pedimos a Kernel Memory que escriba[cite: 9]
+			t_paquete *paquete_km = crear_paquete(SOLICITUD_ESCRITURA_MEMORIA);
+			agregar_a_paquete(paquete_km, &(proceso_trabajando->pid), sizeof(int));
+			agregar_a_paquete(paquete_km, &dir_logica, sizeof(uint32_t));
+			agregar_a_paquete(paquete_km, &tam_a_escribir, sizeof(int));
+			agregar_a_paquete(paquete_km, texto_leido, tam_a_escribir);
+
+			pthread_mutex_lock(&mutex_conexion_memory);
+			enviar_paquete(paquete_km, conexion_kernel_memory);
+			pthread_mutex_unlock(&mutex_conexion_memory);
+			eliminar_paquete(paquete_km);
+
+			// 3. Rompemos la orden de trabajo terminada
+			free(io_actual->peticion_actual);
+
+			// 4. ¡Liberamos el STDIN para que siga pidiendo datos por teclado para otros procesos!
+			despachar_siguiente_peticion_io(io_actual);
+
+			list_destroy_and_destroy_elements(paquete_respuesta, free);
+			break;
 		}
+		}
+		pthread_mutex_unlock(&mutex_lista_io);
+	}
+}
+
+void mandar_o_encolar_io(t_peticion_io *nueva_peticion)
+{
+	conexion_io *io_destino = NULL;
+
+	// 1. Buscamos el dispositivo que coincida con el tipo que necesitamos
+	pthread_mutex_lock(&mutex_lista_io);
+	for (int i = 0; i < list_size(lista_conexiones_io); i++)
+	{
+		conexion_io *io = list_get(lista_conexiones_io, i);
+		// Hacemos el match entre el op_code de la petición y el tipo de IO
+		if ((nueva_peticion->operacion == SLEEP && io->tipo == SLEEP) ||
+			(nueva_peticion->operacion == STDIN && io->tipo == STDIN) ||
+			(nueva_peticion->operacion == STDOUT && io->tipo == STDOUT))
+		{
+			io_destino = io;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&mutex_lista_io);
+
+	if (io_destino == NULL)
+	{
+		log_error(logger, "¡Catástrofe! No hay un Módulo IO conectado para esta operación.");
+		// Acá a futuro podrías matar al proceso si pide un IO que no existe
+		return;
+	}
+
+	// 2. Lógica de encolado
+	if (io_destino->ocupada)
+	{
+		// Está ocupado. A la fila.
+		queue_push(io_destino->cola_peticiones, nueva_peticion);
+		log_info(logger, "IO Ocupado. Proceso PID %d a la cola de espera del IO", nueva_peticion->proceso->pid);
+	}
+	else
+	{
+		// Está libre. Se lo encajamos directo.
+		io_destino->ocupada = true;
+		io_destino->peticion_actual = nueva_peticion;
+
+		t_paquete *paquete_io = crear_paquete(nueva_peticion->operacion);
+		agregar_a_paquete(paquete_io, &(nueva_peticion->proceso->pid), sizeof(int));
+
+		if (nueva_peticion->operacion == SLEEP)
+		{
+			agregar_a_paquete(paquete_io, &(nueva_peticion->tiempo_sleep), sizeof(int));
+		}
+		else if (nueva_peticion->operacion == STDIN)
+		{
+			agregar_a_paquete(paquete_io, &(nueva_peticion->tamanio), sizeof(int));
+		}
+		// STDOUT tiene un paso extra porque primero hay que pedirle a KM el string, lo vemos luego.
+
+		enviar_paquete(paquete_io, io_destino->conexion);
+		eliminar_paquete(paquete_io);
+
+		log_info(logger, "Petición enviada directo al Módulo IO (Socket %d)", io_destino->conexion);
+	}
+}
+
+void despachar_siguiente_peticion_io(conexion_io *io)
+{
+	if (queue_is_empty(io->cola_peticiones))
+	{
+		// No hay nadie más esperando. Apagamos el cartel de ocupado.
+		io->ocupada = false;
+		io->peticion_actual = NULL;
+	}
+	else
+	{
+		// Hay gente. Sacamos al primero de la fila.
+		t_peticion_io *siguiente = queue_pop(io->cola_peticiones);
+		io->peticion_actual = siguiente;
+
+		// Armamos el paquete y lo mandamos a trabajar
+		t_paquete *paquete_io = crear_paquete(siguiente->operacion);
+		agregar_a_paquete(paquete_io, &(siguiente->proceso->pid), sizeof(int));
+
+		if (siguiente->operacion == SLEEP)
+		{
+			agregar_a_paquete(paquete_io, &(siguiente->tiempo_sleep), sizeof(int));
+		}
+		else if (siguiente->operacion == STDIN)
+		{
+			agregar_a_paquete(paquete_io, &(siguiente->tamanio), sizeof(int));
+		}
+		// (STDOUT lo vemos después)
+
+		enviar_paquete(paquete_io, io->conexion);
+		eliminar_paquete(paquete_io);
+
+		log_info(logger, "Petición desencolada y enviada al Módulo IO (Socket %d) para PID %d", io->conexion, siguiente->proceso->pid);
 	}
 }

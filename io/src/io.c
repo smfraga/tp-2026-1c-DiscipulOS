@@ -98,8 +98,44 @@ void escuchar_kernel_scheduler(int conexion, t_tipo_io tipo)
             break;
         }
         case STDIN:
-            // TODO: Leer tamaño, pedir al usuario, devolver string
+        {
+            // (asumimos que el KS manda PID y tamaño)
+            t_list *paquete = recibir_paquete(conexion);
+            int pid = *(int *)list_get(paquete, 0);
+            int tamanio_a_leer = *(int *)list_get(paquete, 1);
+
+            log_info(logger, "## PID: %d - Inicio de IO", pid);
+
+            char *prompt = string_from_format("## PID: %d - Ingrese %d caracteres: ", pid, tamanio_a_leer);
+            char *linea_leida = readline(prompt);
+            free(prompt);
+
+            char *texto_formateado = malloc(tamanio_a_leer);
+            memset(texto_formateado, '\0', tamanio_a_leer);
+
+            int longitud_leida = strlen(linea_leida);
+
+            int bytes_a_copiar = longitud_leida > tamanio_a_leer ? tamanio_a_leer : longitud_leida;
+            memcpy(texto_formateado, linea_leida, bytes_a_copiar);
+
+            free(linea_leida);
+
+            // Log obligatorio
+            log_info(logger, "## PID: %d - Fin de IO", pid);
+
+            // Devolvemos el string al Kernel Scheduler
+            t_paquete *paquete_respuesta = crear_paquete(STDIN);
+            agregar_a_paquete(paquete_respuesta, &pid, sizeof(int));
+
+            agregar_a_paquete(paquete_respuesta, texto_formateado, tamanio_a_leer);
+
+            enviar_paquete(paquete_respuesta, conexion);
+            eliminar_paquete(paquete_respuesta);
+
+            free(texto_formateado);
+            list_destroy_and_destroy_elements(paquete, free);
             break;
+        }
         case STDOUT:
         {
             // 1. Recibimos el paquete
