@@ -24,6 +24,16 @@ sem_t sem_cpus_libres;
 char *algoritmo_planificacion;
 int quantum_rr;
 
+t_list *estado_block;
+t_list *estado_susp_block;
+t_list *estado_susp_ready;
+
+pthread_mutex_t mutex_estado_block;
+pthread_mutex_t mutex_estado_susp_block;
+pthread_mutex_t mutex_estado_susp_ready;
+
+int suspension_timeout;
+
 int main(int argc, char *argv[])
 {
 
@@ -50,9 +60,17 @@ int main(int argc, char *argv[])
 	sem_init(&sem_respuesta_crear_proceso, 0, 0);
 	sem_init(&sem_cpus_libres, 0, 0);
 
+	estado_block = list_create();
+	estado_susp_block = list_create();
+	estado_susp_ready = list_create();
+	pthread_mutex_init(&mutex_estado_block, NULL);
+	pthread_mutex_init(&mutex_estado_susp_block, NULL);
+	pthread_mutex_init(&mutex_estado_susp_ready, NULL);
+
 	char *alg_temp = config_get_string_value(config, "PLANIFICATION_ALGORITHM");
 	algoritmo_planificacion = string_duplicate(alg_temp);
 	quantum_rr = config_get_int_value(config, "RR_QUANTUM");
+	suspension_timeout = config_get_int_value(config, "SUSPENSION_TIMEOUT");
 
 	logger = iniciar_logger("kernel_scheduler.log", "KERNEL_SCHEDULER", log_level);
 
@@ -100,6 +118,12 @@ int main(int argc, char *argv[])
 	pthread_mutex_destroy(&mutex_estado_ready);
 	pthread_mutex_destroy(&mutex_lista_cpu);
 	pthread_mutex_destroy(&mutex_conexion_memory);
+	list_destroy_and_destroy_elements(estado_block, free);
+	list_destroy_and_destroy_elements(estado_susp_block, free);
+	list_destroy_and_destroy_elements(estado_susp_ready, free);
+	pthread_mutex_destroy(&mutex_estado_block);
+	pthread_mutex_destroy(&mutex_estado_susp_block);
+	pthread_mutex_destroy(&mutex_estado_susp_ready);
 	sem_destroy(&sem_ready);
 	log_destroy(logger);
 	config_destroy(config);
@@ -351,12 +375,22 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 			proceso_bloqueado->estado = BLOCK;
 			log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", proceso_bloqueado->pid);
 
+			pthread_mutex_lock(&mutex_estado_block);
+			list_add(estado_block, proceso_bloqueado);
+			pthread_mutex_unlock(&mutex_estado_block);
+
+			t_args_suspension *args_suspension = malloc(sizeof(t_args_suspension));
+			args_suspension->pid = proceso_bloqueado->pid;
+
+			pthread_t hilo_suspension;
+			pthread_create(&hilo_suspension, NULL, hilo_cronometro_suspension, args_suspension);
+			pthread_detach(hilo_suspension);
+
 			t_peticion_io *peticion = malloc(sizeof(t_peticion_io));
 			peticion->proceso = proceso_bloqueado;
-			peticion->operacion = SLEEP;
+			peticion->operacion = T_SLEEP;
 			peticion->tiempo_sleep = tiempo_sleep;
 
-			
 			mandar_o_encolar_io(peticion);
 
 			// --- PRÓXIMAMENTE: PLANIFICADOR MEDIANO PLAZO ---
@@ -377,10 +411,21 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 
 			// 3. Cambiamos el estado y tiramos los logs obligatorios de la cátedra
 			proceso_stdin->estado = BLOCK;
-			log_info(logger, "## (%d) - Solicitó syscall: STDIN", proceso_stdin->pid);
+			log_info(logger, "## (%d) - Solicitó syscall: T_STDIN", proceso_stdin->pid);
 			log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", proceso_stdin->pid);
 
-			// --- PRÓXIMAMENTE: Lógica de STDIN ---
+			pthread_mutex_lock(&mutex_estado_block);
+			list_add(estado_block, proceso_stdin);
+			pthread_mutex_unlock(&mutex_estado_block);
+
+			t_args_suspension *args_suspension = malloc(sizeof(t_args_suspension));
+			args_suspension->pid = proceso_stdin->pid;
+
+			pthread_t hilo_suspension;
+			pthread_create(&hilo_suspension, NULL, hilo_cronometro_suspension, args_suspension);
+			pthread_detach(hilo_suspension);
+
+			// --- PRÓXIMAMENTE: Lógica de T_STDIN ---
 			// Paso A: Mandar paquete a la interfaz IO correspondiente con el tamaño a leer.
 			// Paso B: Esperar que el hilo de IO reciba el texto tipeado por el usuario.
 			// Paso C: Mandar paquete a Kernel Memory para escribir ese texto en 'direccion_logica'.
@@ -404,6 +449,17 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 			proceso_stdout->estado = BLOCK;
 			log_info(logger, "## (%d) - Solicitó syscall: STDOUT", proceso_stdout->pid);
 			log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", proceso_stdout->pid);
+
+			pthread_mutex_lock(&mutex_estado_block);
+			list_add(estado_block, proceso_stdout);
+			pthread_mutex_unlock(&mutex_estado_block);
+
+			t_args_suspension *args_suspension = malloc(sizeof(t_args_suspension));
+			args_suspension->pid = proceso_stdout->pid;
+
+			pthread_t hilo_suspension;
+			pthread_create(&hilo_suspension, NULL, hilo_cronometro_suspension, args_suspension);
+			pthread_detach(hilo_suspension);
 
 			// --- PRÓXIMAMENTE: Lógica de STDOUT ---
 			// Paso A: Mandar paquete a Kernel Memory pidiendo 'tamanio_a_imprimir' bytes desde 'direccion_logica'.
@@ -743,40 +799,29 @@ void recibir_respuestas_io(int socket)
 
 		switch (operacion_vuelta)
 		{
-		case SLEEP:
+		case T_SLEEP:
 		{
 			t_list *paquete_respuesta = recibir_paquete(socket);
-			list_destroy_and_destroy_elements(paquete_respuesta, free); // El PID ya lo tenemos en proceso_trabajando
+			list_destroy_and_destroy_elements(paquete_respuesta, free);
 
-			log_info(logger, "El Módulo IO terminó de dormir al PID: %d", proceso_trabajando->pid);
+			gestionar_fin_de_io(proceso_trabajando);
 
-			// 1. Despertamos al proceso y lo mandamos a la pista[cite: 9]
-			proceso_trabajando->estado = READY;
-			log_info(logger, "## (%d) Pasa del estado BLOCK al estado READY", proceso_trabajando->pid);
-
-			pthread_mutex_lock(&mutex_estado_ready);
-			list_add(estado_ready, proceso_trabajando);
-			pthread_mutex_unlock(&mutex_estado_ready);
-			sem_post(&sem_ready);
-
-			// 2. Rompemos la orden de trabajo terminada
 			free(io_actual->peticion_actual);
 
-			// 3. ¡Que pase el que sigue!
 			despachar_siguiente_peticion_io(io_actual);
 			break;
 		}
 
-		case STDIN:
+		case T_STDIN:
 		{
 			t_list *paquete_respuesta = recibir_paquete(socket);
 			char *texto_leido = (char *)list_get(paquete_respuesta, 1);
 
-			// 1. Rescatamos mágicamente la dirección lógica y el tamaño de nuestra estructura
+			// 1. Rescatamos la dirección lógica y el tamaño de nuestra orden de trabajo
 			uint32_t dir_logica = io_actual->peticion_actual->direccion_logica;
 			int tam_a_escribir = io_actual->peticion_actual->tamanio;
 
-			// 2. Le pedimos a Kernel Memory que escriba[cite: 9]
+			// 2. Le pedimos a Kernel Memory que escriba el texto[cite: 18]
 			t_paquete *paquete_km = crear_paquete(SOLICITUD_ESCRITURA_MEMORIA);
 			agregar_a_paquete(paquete_km, &(proceso_trabajando->pid), sizeof(int));
 			agregar_a_paquete(paquete_km, &dir_logica, sizeof(uint32_t));
@@ -788,13 +833,31 @@ void recibir_respuestas_io(int socket)
 			pthread_mutex_unlock(&mutex_conexion_memory);
 			eliminar_paquete(paquete_km);
 
-			// 3. Rompemos la orden de trabajo terminada
+			// ¡ATENCIÓN! No llamamos a gestionar_fin_de_io().
+			// El proceso se queda en BLOCK/SUSP_BLOCK hasta que Memoria conteste.
+
+			// 3. Rompemos la orden de trabajo de IO terminada
 			free(io_actual->peticion_actual);
 
-			// 4. ¡Liberamos el STDIN para que siga pidiendo datos por teclado para otros procesos!
+			// 4. ¡Liberamos el T_STDIN para que siga pidiendo datos por teclado para otros procesos!
 			despachar_siguiente_peticion_io(io_actual);
 
 			list_destroy_and_destroy_elements(paquete_respuesta, free);
+			break;
+		}
+
+		case T_STDOUT:
+		{
+			t_list *paquete_respuesta = recibir_paquete(socket);
+			list_destroy_and_destroy_elements(paquete_respuesta, free);
+
+			log_info(logger, "El Módulo IO terminó de imprimir el STDOUT del PID: %d", proceso_trabajando->pid);
+
+			gestionar_fin_de_io(proceso_trabajando);
+
+			free(io_actual->peticion_actual);
+
+			despachar_siguiente_peticion_io(io_actual);
 			break;
 		}
 		}
@@ -812,9 +875,9 @@ void mandar_o_encolar_io(t_peticion_io *nueva_peticion)
 	{
 		conexion_io *io = list_get(lista_conexiones_io, i);
 		// Hacemos el match entre el op_code de la petición y el tipo de IO
-		if ((nueva_peticion->operacion == SLEEP && io->tipo == SLEEP) ||
-			(nueva_peticion->operacion == STDIN && io->tipo == STDIN) ||
-			(nueva_peticion->operacion == STDOUT && io->tipo == STDOUT))
+		if ((nueva_peticion->operacion == T_SLEEP && io->tipo == T_SLEEP) ||
+			(nueva_peticion->operacion == T_STDIN && io->tipo == T_STDIN) ||
+			(nueva_peticion->operacion == T_STDOUT && io->tipo == T_STDOUT))
 		{
 			io_destino = io;
 			break;
@@ -845,11 +908,11 @@ void mandar_o_encolar_io(t_peticion_io *nueva_peticion)
 		t_paquete *paquete_io = crear_paquete(nueva_peticion->operacion);
 		agregar_a_paquete(paquete_io, &(nueva_peticion->proceso->pid), sizeof(int));
 
-		if (nueva_peticion->operacion == SLEEP)
+		if (nueva_peticion->operacion == T_SLEEP)
 		{
 			agregar_a_paquete(paquete_io, &(nueva_peticion->tiempo_sleep), sizeof(int));
 		}
-		else if (nueva_peticion->operacion == STDIN)
+		else if (nueva_peticion->operacion == T_STDIN)
 		{
 			agregar_a_paquete(paquete_io, &(nueva_peticion->tamanio), sizeof(int));
 		}
@@ -880,11 +943,11 @@ void despachar_siguiente_peticion_io(conexion_io *io)
 		t_paquete *paquete_io = crear_paquete(siguiente->operacion);
 		agregar_a_paquete(paquete_io, &(siguiente->proceso->pid), sizeof(int));
 
-		if (siguiente->operacion == SLEEP)
+		if (siguiente->operacion == T_SLEEP)
 		{
 			agregar_a_paquete(paquete_io, &(siguiente->tiempo_sleep), sizeof(int));
 		}
-		else if (siguiente->operacion == STDIN)
+		else if (siguiente->operacion == T_STDIN)
 		{
 			agregar_a_paquete(paquete_io, &(siguiente->tamanio), sizeof(int));
 		}
@@ -895,5 +958,131 @@ void despachar_siguiente_peticion_io(conexion_io *io)
 
 		log_info(logger, "Petición desencolada y enviada al Módulo IO (Socket %d) para PID %d", io->conexion, siguiente->proceso->pid);
 	}
+}
 
+void *hilo_cronometro_suspension(void *args)
+{
+	t_args_suspension *arg = (t_args_suspension *)args;
+	int pid_a_suspender = arg->pid;
+	free(arg);
+
+	usleep(suspension_timeout * 1000);
+
+	pthread_mutex_lock(&mutex_estado_block);
+
+	bool sigue_bloqueado = false;
+	t_proceso *proceso_encontrado = NULL;
+	int index_a_remover = -1;
+
+	for (int i = 0; i < list_size(estado_block); i++)
+	{
+		t_proceso *p = list_get(estado_block, i);
+		if (p->pid == pid_a_suspender)
+		{
+			sigue_bloqueado = true;
+			proceso_encontrado = p;
+			index_a_remover = i;
+			break;
+		}
+	}
+
+	if (sigue_bloqueado)
+	{
+
+		list_remove(estado_block, index_a_remover);
+		pthread_mutex_unlock(&mutex_estado_block);
+
+		// Le cambiamos el estado y lo metemos en SUSP_BLOCK
+		proceso_encontrado->estado = SUSP_BLOCK;
+		log_info(logger, "## (%d) Pasa del estado BLOCK al estado SUSP_BLOCK", pid_a_suspender);
+
+		pthread_mutex_lock(&mutex_estado_susp_block);
+		list_add(estado_susp_block, proceso_encontrado);
+		pthread_mutex_unlock(&mutex_estado_susp_block);
+
+		t_paquete *paquete_km = crear_paquete(SUSPENDER_PROCESO);
+		agregar_a_paquete(paquete_km, &pid_a_suspender, sizeof(int));
+
+		pthread_mutex_lock(&mutex_conexion_memory);
+		enviar_paquete(paquete_km, conexion_kernel_memory);
+		pthread_mutex_unlock(&mutex_conexion_memory);
+
+		eliminar_paquete(paquete_km);
+	}
+	else
+	{
+		// El proceso ya se fue por su cuenta a READY, no hacemos nada.
+		pthread_mutex_unlock(&mutex_estado_block);
+	}
+
+	return NULL;
+}
+
+void remover_proceso_de_lista_por_pid(t_list *lista, int pid)
+{
+	for (int i = 0; i < list_size(lista); i++)
+	{
+		t_proceso *p = list_get(lista, i);
+		if (p->pid == pid)
+		{
+			list_remove(lista, i);
+			break;
+		}
+	}
+}
+
+void gestionar_fin_de_io(t_proceso *proceso)
+{
+
+	pthread_mutex_lock(&mutex_estado_block);
+	pthread_mutex_lock(&mutex_estado_susp_block);
+
+	if (proceso->estado == BLOCK)
+	{
+
+		remover_proceso_de_lista_por_pid(estado_block, proceso->pid);
+
+		proceso->estado = READY;
+
+		log_info(logger, "## (%d) Pasa del estado BLOCK al estado READY", proceso->pid);
+		log_info(logger, "## (%d) finalizó IO y pasa a READY", proceso->pid);
+
+		pthread_mutex_unlock(&mutex_estado_susp_block);
+		pthread_mutex_unlock(&mutex_estado_block);
+
+		pthread_mutex_lock(&mutex_estado_ready);
+		list_add(estado_ready, proceso);
+		pthread_mutex_unlock(&mutex_estado_ready);
+
+		sem_post(&sem_ready);
+	}
+	else if (proceso->estado == SUSP_BLOCK)
+	{
+		// lo mando al swap
+
+		remover_proceso_de_lista_por_pid(estado_susp_block, proceso->pid);
+
+		proceso->estado = SUSP_READY;
+
+		// Logs obligatorios de la cátedra[cite: 18]
+		log_info(logger, "## (%d) Pasa del estado SUSP_BLOCK al estado SUSP_READY", proceso->pid);
+		log_info(logger, "## (%d) finalizó IO y pasa a SUSP. READY", proceso->pid);
+
+		pthread_mutex_unlock(&mutex_estado_susp_block);
+		pthread_mutex_unlock(&mutex_estado_block);
+
+		// Lo mandamos a la fila de los suspendidos que quieren volver
+		pthread_mutex_lock(&mutex_estado_susp_ready);
+		list_add(estado_susp_ready, proceso);
+		pthread_mutex_unlock(&mutex_estado_susp_ready);
+
+		// ¡OJO! Acá NO hacemos sem_post(&sem_ready) porque el proceso NO está en memoria principal.
+		// Va a depender del Paso 3 (El Rescate) traerlo de vuelta.
+	}
+	else
+	{
+		// Por si llega a pasar algo raro (ej: se finalizó por consola en el medio)
+		pthread_mutex_unlock(&mutex_estado_susp_block);
+		pthread_mutex_unlock(&mutex_estado_block);
+	}
 }

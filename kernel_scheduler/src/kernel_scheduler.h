@@ -26,6 +26,21 @@ extern char *algoritmo_planificacion;
 extern int quantum_rr;
 extern pthread_mutex_t mutex_lista_io;
 
+extern t_list *estado_block;
+extern t_list *estado_susp_block;
+extern t_list *estado_susp_ready;
+
+extern pthread_mutex_t mutex_estado_block;
+extern pthread_mutex_t mutex_estado_susp_block;
+extern pthread_mutex_t mutex_estado_susp_ready;
+
+extern int suspension_timeout;
+
+typedef struct
+{
+    int pid;
+} t_args_suspension;
+
 typedef struct
 {
     int id_cpu;
@@ -33,29 +48,6 @@ typedef struct
     int pid_esperado;
 } t_args_quantum;
 
-typedef struct
-{
-    int conexion;
-    int id;
-    bool ocupada;
-    t_proceso *proceso_actual;
-} conexion_cpu;
-
-typedef struct {
-    t_proceso *proceso;
-    op_code operacion;         
-    int tiempo_sleep;          
-    uint32_t direccion_logica; 
-    int tamanio;              
-} t_peticion_io;
-
-typedef struct {
-    int conexion;
-    t_tipo_io tipo;
-    bool ocupada;
-    t_peticion_io *peticion_actual; 
-    t_queue *cola_peticiones;      
-} conexion_io;
 typedef enum
 {
     NEW,
@@ -74,6 +66,32 @@ typedef struct
     int prioridad;
     t_estado_proc estado;
 } t_proceso;
+
+typedef struct
+{
+    t_proceso *proceso;
+    op_code operacion;
+    int tiempo_sleep;
+    uint32_t direccion_logica;
+    int tamanio;
+} t_peticion_io;
+
+typedef struct
+{
+    int conexion;
+    t_tipo_io tipo;
+    bool ocupada;
+    t_peticion_io *peticion_actual;
+    t_queue *cola_peticiones;
+} conexion_io;
+
+typedef struct
+{
+    int conexion;
+    int id;
+    bool ocupada;
+    t_proceso *proceso_actual;
+} conexion_cpu;
 
 void *atender_cpu(void *arg);
 void *atender_io(void *arg);
@@ -98,3 +116,6 @@ void registrar_nuevo_io(int socket, t_tipo_io tipo);
 void recibir_respuestas_io(int socket);
 void mandar_o_encolar_io(t_peticion_io *nueva_peticion);
 void despachar_siguiente_peticion_io(conexion_io *io);
+void *hilo_cronometro_suspension(void *args);
+void remover_proceso_de_lista_por_pid(t_list *lista, int pid);
+void gestionar_fin_de_io(t_proceso *proceso);
