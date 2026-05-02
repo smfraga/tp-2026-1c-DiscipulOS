@@ -134,7 +134,8 @@ typedef enum
 {
     STDIN,
     STDOUT,
-    SLEEP
+    SLEEP,
+    INVALID_IO
 } t_tipo_io;
 
 /*-------------------------------- SERVIDOR ---------------------------------*/
@@ -167,5 +168,7 @@ void error_config(t_config *config);
 void error_log_level(char *nivel_str);
 t_config *procesar_config(char *archivo_config);
 t_log_level procesar_log_level(t_config *config);
+
+
 
 #endif

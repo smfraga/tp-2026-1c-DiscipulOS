@@ -2,19 +2,20 @@
 
 #include "io.h"
 
-// --- Declaración de la nueva función ---
-void escuchar_kernel_scheduler(int conexion, t_tipo_io tipo);
-
 int main(int argc, char *argv[])
 {
-
     error_argumentos(argc, 2);
 
     t_config *config;
     char *archivo_config = argv[1];
 
-    // Asumo que cambiaste el tipo devuelto a t_tipo_io para que coincida con el enum
     t_tipo_io tipo = obtener_tipo_io(argv[2]);
+
+    if (tipo == INVALID_IO)
+    {
+        printf("Error: No recibí un tipo de IO válido. Recibí: %s\n", argv[2]);
+        return 1; // Cortamos el main con un error (1) de forma limpia
+    }
 
     config = procesar_config(archivo_config);
     t_log_level log_level = procesar_log_level(config);
@@ -25,16 +26,12 @@ int main(int argc, char *argv[])
 
     int conexion_kernel_scheduler = conectar_con_modulo("IP_KERNEL_SCHEDULER", "PUERTO_KERNEL_SCHEDULER", config);
 
-    // Log obligatorio de la cátedra[cite: 6]
     log_info(logger, "## Conectado a Kernel Scheduler");
 
-    // Le pasamos el 'tipo' al handshake
     handshake(conexion_kernel_scheduler, tipo);
 
-    // --- NUEVO: Ponemos al módulo a trabajar ---
     escuchar_kernel_scheduler(conexion_kernel_scheduler, tipo);
 
-    // Cuando el Kernel se desconecta, sale del while y limpiamos
     liberar_conexion(conexion_kernel_scheduler);
     log_destroy(logger);
     config_destroy(config);
@@ -42,7 +39,6 @@ int main(int argc, char *argv[])
     return 0;
 }
 
-// --- Handshake Actualizado ---
 void handshake(int conexion, t_tipo_io tipo)
 {
     t_paquete *paquete = crear_paquete(HANDSHAKE_IO);
@@ -54,7 +50,6 @@ void handshake(int conexion, t_tipo_io tipo)
     eliminar_paquete(paquete);
 }
 
-// --- El motor del IO ---
 void escuchar_kernel_scheduler(int conexion, t_tipo_io tipo)
 {
     while (1)
@@ -67,28 +62,22 @@ void escuchar_kernel_scheduler(int conexion, t_tipo_io tipo)
             return;
         }
 
-        // Acá vamos a atajar los pedidos que nos mande el Kernel
         switch (cod_op)
         {
         case SLEEP:
         {
-            // 1. Recibimos el paquete
+
             t_list *paquete = recibir_paquete(conexion);
             int pid = *(int *)list_get(paquete, 0);
             int tiempo_ms = *(int *)list_get(paquete, 1);
 
-            // 2. Logs obligatorios de inicio
             log_info(logger, "## PID: %d - Inicio de IO", pid);
             log_info(logger, "## PID: %d - Haciendo sleep por %d milisegundos.", pid, tiempo_ms);
 
-            // 3. Hacemos el trabajo
             usleep(tiempo_ms * 1000);
 
-            // 4. Log obligatorio de fin
             log_info(logger, "## PID: %d - Fin de IO", pid);
 
-            // 5. Le avisamos al Kernel Scheduler que terminamos
-            // (Usamos el mismo op_code SLEEP como respuesta para que el KS sepa qué IO terminó)
             t_paquete *paquete_respuesta = crear_paquete(SLEEP);
             agregar_a_paquete(paquete_respuesta, &pid, sizeof(int));
             enviar_paquete(paquete_respuesta, conexion);
@@ -99,7 +88,7 @@ void escuchar_kernel_scheduler(int conexion, t_tipo_io tipo)
         }
         case STDIN:
         {
-            // (asumimos que el KS manda PID y tamaño)
+
             t_list *paquete = recibir_paquete(conexion);
             int pid = *(int *)list_get(paquete, 0);
             int tamanio_a_leer = *(int *)list_get(paquete, 1);
@@ -120,10 +109,8 @@ void escuchar_kernel_scheduler(int conexion, t_tipo_io tipo)
 
             free(linea_leida);
 
-            // Log obligatorio
             log_info(logger, "## PID: %d - Fin de IO", pid);
 
-            // Devolvemos el string al Kernel Scheduler
             t_paquete *paquete_respuesta = crear_paquete(STDIN);
             agregar_a_paquete(paquete_respuesta, &pid, sizeof(int));
 
@@ -138,19 +125,15 @@ void escuchar_kernel_scheduler(int conexion, t_tipo_io tipo)
         }
         case STDOUT:
         {
-            // 1. Recibimos el paquete
             t_list *paquete = recibir_paquete(conexion);
             int pid = *(int *)list_get(paquete, 0);
             char *texto_a_imprimir = (char *)list_get(paquete, 1);
 
-            // 2. Logs obligatorios[cite: 6]
             log_info(logger, "## PID: %d - Inicio de IO", pid);
             log_info(logger, "## PID: %d - %s", pid, texto_a_imprimir);
 
-            // 3. Log de fin[cite: 6]
             log_info(logger, "## PID: %d - Fin de IO", pid);
 
-            // 4. Le avisamos al Kernel Scheduler que terminamos
             t_paquete *paquete_respuesta = crear_paquete(STDOUT);
             agregar_a_paquete(paquete_respuesta, &pid, sizeof(int));
             enviar_paquete(paquete_respuesta, conexion);
@@ -183,7 +166,6 @@ t_tipo_io obtener_tipo_io(char *tipo_string)
     else
     {
         printf("No recibí un tipo de IO válido \n");
-        // Ojo acá: -1 no es un valor válido del enum. Podés hacer un exit(EXIT_FAILURE) directo.
-        exit(EXIT_FAILURE);
+        return INVALID_IO;
     }
 }

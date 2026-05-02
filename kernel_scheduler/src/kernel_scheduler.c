@@ -77,7 +77,6 @@ int main(int argc, char *argv[])
 
 	// corto plazo
 
-	pthread_t hilo_pcp;
 	pthread_create(&hilo_pcp, NULL, planificador_corto_plazo, NULL);
 	pthread_detach(hilo_pcp);
 
@@ -896,4 +895,5 @@ void despachar_siguiente_peticion_io(conexion_io *io)
 
 		log_info(logger, "Petición desencolada y enviada al Módulo IO (Socket %d) para PID %d", io->conexion, siguiente->proceso->pid);
 	}
+
 }
