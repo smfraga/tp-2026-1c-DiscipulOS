@@ -33,6 +33,9 @@ extern t_list *estado_susp_ready;
 extern pthread_mutex_t mutex_estado_block;
 extern pthread_mutex_t mutex_estado_susp_block;
 extern pthread_mutex_t mutex_estado_susp_ready;
+extern t_list* lista_mutex;
+extern pthread_mutex_t mutex_lista_mutex;
+
 
 extern int suspension_timeout;
 
@@ -101,6 +104,15 @@ typedef struct
     int *conexion_int;
 } args_con_cpu;
 
+typedef struct {
+    char* nombre;
+    int owner_pid;          
+    t_queue* cola_bloqueados; 
+} t_mutex;
+
+
+// Firmas
+t_mutex* buscar_mutex_por_nombre(char* nombre);
 void *atender_cpu(void *arg);
 void *atender_io(void *arg);
 void esperar_conexiones(int server_fd, int server_interrupciones_fd);
@@ -127,3 +139,4 @@ void despachar_siguiente_peticion_io(conexion_io *io);
 void *hilo_cronometro_suspension(void *args);
 void remover_proceso_de_lista_por_pid(t_list *lista, int pid);
 void gestionar_fin_de_io(t_proceso *proceso);
+t_mutex* buscar_mutex_por_nombre(char* nombre);

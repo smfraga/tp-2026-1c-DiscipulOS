@@ -34,6 +34,9 @@ pthread_mutex_t mutex_estado_susp_ready;
 
 int suspension_timeout;
 
+t_list *lista_mutex;
+pthread_mutex_t mutex_lista_mutex;
+
 int main(int argc, char *argv[])
 {
 
@@ -67,6 +70,9 @@ int main(int argc, char *argv[])
 	pthread_mutex_init(&mutex_estado_block, NULL);
 	pthread_mutex_init(&mutex_estado_susp_block, NULL);
 	pthread_mutex_init(&mutex_estado_susp_ready, NULL);
+
+	lista_mutex = list_create();
+	pthread_mutex_init(&mutex_lista_mutex, NULL);
 
 	char *alg_temp = config_get_string_value(config, "PLANIFICATION_ALGORITHM");
 	algoritmo_planificacion = string_duplicate(alg_temp);
@@ -508,7 +514,7 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 			// Adentro de tu switch(cod_op) en recibir_operaciones_cpu:
 
 		case FIN_QUANTUM:
-		{
+
 			// 1. Limpiamos el socket recibiendo el paquete (CPU te manda el PID adentro)
 			paquete = recibir_paquete(conexion);
 			// int pid_devuelto = *(int*)list_get(paquete, 0); // Por si lo querés usar
@@ -532,6 +538,151 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 			// 6. ¡Tocamos la campana! Le avisamos al PCP que hay un proceso esperando
 			sem_post(&sem_ready);
 
+			break;
+
+		case MUTEX_CREATE:
+		{
+			paquete = recibir_paquete(conexion);
+			char *nombre_mutex = list_get(paquete, 0);
+
+			pthread_mutex_lock(&mutex_lista_mutex);
+			if (buscar_mutex_por_nombre(nombre_mutex) == NULL)
+			{
+				t_mutex *nuevo_mutex = malloc(sizeof(t_mutex));
+				nuevo_mutex->nombre = string_duplicate(nombre_mutex); // Usamos string_duplicate de las commons
+				nuevo_mutex->owner_pid = -1;						  // -1 significa libre
+				nuevo_mutex->cola_bloqueados = queue_create();
+				list_add(lista_mutex, nuevo_mutex);
+				log_debug(logger, "Mutex creado: %s", nombre_mutex);
+			}
+			pthread_mutex_unlock(&mutex_lista_mutex);
+
+			list_destroy_and_destroy_elements(paquete, free);
+
+			// Le avisamos a la CPU que puede seguir ejecutando.
+			// Esto implica que en la CPU tenés que hacer un recv después de mandar la Syscall.
+			// Para el Check 2 podés mandar un op_code genérico o el mismo MUTEX_CREATE de vuelta.
+			op_code confirmacion = MUTEX_CREATE;
+			send(conexion, &confirmacion, sizeof(op_code), 0);
+			break;
+		}
+		case MUTEX_LOCK:
+		{
+			paquete = recibir_paquete(conexion);
+			char *nombre_mutex = list_get(paquete, 0);
+
+			// Obtenemos qué proceso lo está pidiendo mirando la butaca de la CPU
+			t_proceso *proceso_solicitante = NULL;
+			pthread_mutex_lock(&mutex_lista_cpu);
+			for (int i = 0; i < list_size(lista_conexiones_cpu); i++)
+			{
+				conexion_cpu *cpu = list_get(lista_conexiones_cpu, i);
+				if (cpu->id == id_cpu)
+				{
+					proceso_solicitante = cpu->proceso_actual;
+					break;
+				}
+			}
+			pthread_mutex_unlock(&mutex_lista_cpu);
+
+			pthread_mutex_lock(&mutex_lista_mutex);
+			t_mutex *m = buscar_mutex_por_nombre(nombre_mutex);
+
+			if (m == NULL)
+			{
+				log_error(logger, "Proceso %d pidió LOCK de mutex inexistente: %s", proceso_solicitante->pid, nombre_mutex);
+				pthread_mutex_unlock(&mutex_lista_mutex);
+				list_destroy_and_destroy_elements(paquete, free);
+				break; // Deberías matarlo en el futuro por pedir algo que no existe
+			}
+
+			if (m->owner_pid == -1)
+			{
+				// El mutex está libre, el proceso se lo apropia
+				m->owner_pid = proceso_solicitante->pid;
+				log_info(logger, "## (%d) Toma el Mutex %s", proceso_solicitante->pid, nombre_mutex);
+				pthread_mutex_unlock(&mutex_lista_mutex);
+
+				// Le avisamos a la CPU que continúe
+				op_code confirmacion = MUTEX_LOCK;
+				send(conexion, &confirmacion, sizeof(op_code), 0);
+			}
+			else
+			{
+				// El mutex está ocupado, el proceso se bloquea
+				log_debug(logger, "Mutex %s ocupado por %d. PID %d se bloquea", nombre_mutex, m->owner_pid, proceso_solicitante->pid);
+
+				// Lo ponemos en la cola del Mutex
+				queue_push(m->cola_bloqueados, proceso_solicitante);
+				pthread_mutex_unlock(&mutex_lista_mutex);
+
+				// Lo sacamos de la CPU y cambiamos el estado
+				liberar_cpu_y_obtener_proceso(id_cpu);
+				proceso_solicitante->estado = BLOCK;
+				log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", proceso_solicitante->pid);
+
+				sem_post(&sem_cpus_libres); // Liberamos la CPU para el planificador
+											// IMPORTANTE: Acá NO le mandamos confirmación a la CPU porque el proceso fue desalojado.
+			}
+			list_destroy_and_destroy_elements(paquete, free);
+			break;
+		}
+		case MUTEX_UNLOCK:
+		{
+			paquete = recibir_paquete(conexion);
+			char *nombre_mutex = list_get(paquete, 0);
+
+			t_proceso *proceso_liberador = NULL;
+			pthread_mutex_lock(&mutex_lista_cpu);
+			for (int i = 0; i < list_size(lista_conexiones_cpu); i++)
+			{
+				conexion_cpu *cpu = list_get(lista_conexiones_cpu, i);
+				if (cpu->id == id_cpu)
+				{
+					proceso_liberador = cpu->proceso_actual;
+					break;
+				}
+			}
+			pthread_mutex_unlock(&mutex_lista_cpu);
+
+			pthread_mutex_lock(&mutex_lista_mutex);
+			t_mutex *m = buscar_mutex_por_nombre(nombre_mutex);
+
+			if (m != NULL && m->owner_pid == proceso_liberador->pid)
+			{
+				log_info(logger, "## (%d) Libera el Mutex %s", proceso_liberador->pid, nombre_mutex);
+
+				if (!queue_is_empty(m->cola_bloqueados))
+				{
+					// Hay procesos esperando. Le damos el Mutex al primero.
+					t_proceso *proximo_dueño = queue_pop(m->cola_bloqueados);
+					m->owner_pid = proximo_dueño->pid;
+
+					// Pasamos al nuevo dueño a READY
+					proximo_dueño->estado = READY;
+					log_info(logger, "## (%d) Pasa del estado BLOCK al estado READY", proximo_dueño->pid);
+
+					pthread_mutex_lock(&mutex_estado_ready);
+					list_add(estado_ready, proximo_dueño);
+					pthread_mutex_unlock(&mutex_estado_ready);
+					sem_post(&sem_ready); // Avisamos al planificador que hay uno nuevo en READY
+				}
+				else
+				{
+					// Nadie esperaba, el mutex queda libre.
+					m->owner_pid = -1;
+				}
+			}
+			else
+			{
+				log_warning(logger, "El PID %d intentó liberar el Mutex %s pero no era el dueño", proceso_liberador->pid, nombre_mutex);
+			}
+			pthread_mutex_unlock(&mutex_lista_mutex);
+
+			// Le avisamos a la CPU que continúe ejecutando
+			op_code confirmacion = MUTEX_UNLOCK;
+			send(conexion, &confirmacion, sizeof(op_code), 0);
+			list_destroy_and_destroy_elements(paquete, free);
 			break;
 		}
 		case -1:
@@ -666,25 +817,25 @@ void marcar_cpu_libre(int id_cpu)
 }
 
 // Agregamos int *conexion_int a los parámetros
-int obtener_y_ocupar_cpu(int *id_cpu, int *conexion_int, t_proceso *proceso) 
+int obtener_y_ocupar_cpu(int *id_cpu, int *conexion_int, t_proceso *proceso)
 {
-    int socket_dispatch = -1;
-    pthread_mutex_lock(&mutex_lista_cpu);
-    for (int i = 0; i < list_size(lista_conexiones_cpu); i++)
-    {
-        conexion_cpu *cpu = list_get(lista_conexiones_cpu, i);
-        if (!cpu->ocupada)
-        {
-            cpu->ocupada = true;
-            cpu->proceso_actual = proceso;
-            *id_cpu = cpu->id;
-            *conexion_int = cpu->conexion_int; 
-            socket_dispatch = cpu->conexion;
-            break;
-        }
-    }
-    pthread_mutex_unlock(&mutex_lista_cpu);
-    return socket_dispatch;
+	int socket_dispatch = -1;
+	pthread_mutex_lock(&mutex_lista_cpu);
+	for (int i = 0; i < list_size(lista_conexiones_cpu); i++)
+	{
+		conexion_cpu *cpu = list_get(lista_conexiones_cpu, i);
+		if (!cpu->ocupada)
+		{
+			cpu->ocupada = true;
+			cpu->proceso_actual = proceso;
+			*id_cpu = cpu->id;
+			*conexion_int = cpu->conexion_int;
+			socket_dispatch = cpu->conexion;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&mutex_lista_cpu);
+	return socket_dispatch;
 }
 
 t_proceso *obtener_siguiente_proceso_ready()
@@ -1121,4 +1272,17 @@ void gestionar_fin_de_io(t_proceso *proceso)
 		pthread_mutex_unlock(&mutex_estado_susp_block);
 		pthread_mutex_unlock(&mutex_estado_block);
 	}
+}
+
+t_mutex *buscar_mutex_por_nombre(char *nombre)
+{
+	for (int i = 0; i < list_size(lista_mutex); i++)
+	{
+		t_mutex *m = list_get(lista_mutex, i);
+		if (strcmp(m->nombre, nombre) == 0)
+		{
+			return m;
+		}
+	}
+	return NULL;
 }
