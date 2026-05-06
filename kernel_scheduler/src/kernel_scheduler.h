@@ -45,6 +45,7 @@ typedef struct
 {
     int id_cpu;
     int socket_cpu;
+    int conexion_int;
     int pid_esperado;
 } t_args_quantum;
 
@@ -88,14 +89,21 @@ typedef struct
 typedef struct
 {
     int conexion;
+    int conexion_int;
     int id;
     bool ocupada;
     t_proceso *proceso_actual;
 } conexion_cpu;
 
+typedef struct
+{
+    int *conexion;
+    int *conexion_int;
+} args_con_cpu;
+
 void *atender_cpu(void *arg);
 void *atender_io(void *arg);
-void esperar_conexiones(int server_fd);
+void esperar_conexiones(int server_fd, int server_interrupciones_fd);
 void handshake(char *pid0, int conexion);
 void destruir_proceso(void *elemento);
 void crear_proceso(char *nombre_archivo, int prioridad);
@@ -108,7 +116,7 @@ void sacar_cpu_de_lista_por_id(int id_cpu);
 int obtener_grado_multiprocesamiento_actual();
 void enviar_nuevo_proceso_a_km(t_proceso *proceso);
 void marcar_cpu_libre(int id_cpu);
-int obtener_y_ocupar_cpu(int *id_cpu, t_proceso *proceso);
+int obtener_y_ocupar_cpu(int *id_cpu, int *conexion_int, t_proceso *proceso);
 t_proceso *obtener_siguiente_proceso_ready();
 t_proceso *liberar_cpu_y_obtener_proceso(int id_cpu);
 void *hilo_cronometro_rr(void *args);

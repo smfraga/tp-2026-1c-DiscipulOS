@@ -41,6 +41,7 @@ int main(int argc, char *argv[])
 
 	t_config *config;
 	char *puerto;
+	char *puerto_interrupciones;
 	char *archivo_config = argv[1];
 	lista_conexiones_cpu = list_create();
 	lista_conexiones_io = list_create();
@@ -76,7 +77,15 @@ int main(int argc, char *argv[])
 
 	puerto = procesar_puerto(config);
 
+	puerto_interrupciones = config_get_string_value(config, "PUERTO_INTERRUPCIONES");
+	if (puerto_interrupciones == NULL)
+	{
+		log_error(logger, "Falta el puerto_interrupciones en el config");
+		abort();
+	}
+
 	int server_fd = iniciar_servidor(puerto);
+	int server_interrupciones_fd = iniciar_servidor(puerto_interrupciones);
 
 	conexion_kernel_memory = conectar_con_modulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config); // CONEXION COMO CLIENTE
 	log_info(logger, "## Conectado a Kernel Memory");
@@ -103,7 +112,7 @@ int main(int argc, char *argv[])
 	crear_proceso(path_incial, 0);
 	// ------------------------------------
 
-	esperar_conexiones(server_fd);
+	esperar_conexiones(server_fd, server_interrupciones_fd);
 
 	// libero memoria
 
@@ -171,7 +180,8 @@ void *planificador_corto_plazo(void *arg)
 
 		// marco cpu ocupada
 		int id_cpu;
-		int socket_cpu = obtener_y_ocupar_cpu(&id_cpu, proceso_a_ejecutar);
+		int conexion_int;
+		int socket_cpu = obtener_y_ocupar_cpu(&id_cpu, &conexion_int, proceso_a_ejecutar);
 
 		proceso_a_ejecutar->estado = EXEC;
 		log_info(logger, "## (%d) Pasa del estado READY al estado EXEC", proceso_a_ejecutar->pid);
@@ -196,6 +206,7 @@ void *planificador_corto_plazo(void *arg)
 			t_args_quantum *args_q = malloc(sizeof(t_args_quantum));
 			args_q->id_cpu = id_cpu;
 			args_q->socket_cpu = socket_cpu;
+			args_q->conexion_int = conexion_int;
 			args_q->pid_esperado = proceso_a_ejecutar->pid;
 
 			// Lanzamos el hilo policía del tiempo
@@ -207,27 +218,38 @@ void *planificador_corto_plazo(void *arg)
 
 	return NULL;
 }
-void *atender_cpu(void *conexion)
+void *atender_cpu(void *args)
 {
-	int conex_cpu = *(int *)conexion;
-	free(conexion);
-	t_list *datos_cpu = recibir_paquete(conex_cpu);
 
-	int *puntero_id = list_get(datos_cpu, 0);
-	int id = *puntero_id;
+	args_con_cpu *argumentos = (args_con_cpu *)args;
+
+	int conex_cpu = *(argumentos->conexion);
+	int conex_int = *(argumentos->conexion_int);
+
+	free(argumentos->conexion);
+	free(argumentos->conexion_int);
+	free(argumentos);
+
+	t_list *datos_cpu = recibir_paquete(conex_cpu);
+	int id = *(int *)list_get(datos_cpu, 0);
+	list_destroy_and_destroy_elements(datos_cpu, free);
 
 	conexion_cpu *cpu = malloc(sizeof(conexion_cpu));
 	cpu->conexion = conex_cpu;
+	cpu->conexion_int = conex_int; // Guardamos el puerto para futuras interrupciones
 	cpu->id = id;
-	cpu->ocupada = 0;
+	cpu->ocupada = false;
+	cpu->proceso_actual = NULL;
 
-	log_info(logger, "## CPU %d Conectada", id);
+	log_info(logger, "## CPU %d Conectada (Dispatch: %d, Interrupt: %d)", id, conex_cpu, conex_int);
 
 	agregar_cpu_a_lista(cpu);
 
 	recibir_operaciones_cpu(conex_cpu, id);
 
-	list_destroy_and_destroy_elements(datos_cpu, free);
+	log_warning(logger, "La CPU %d se ha desconectado", id);
+	liberar_conexion(conex_cpu);
+	liberar_conexion(conex_int);
 
 	return NULL;
 }
@@ -251,7 +273,7 @@ void *atender_io(void *arg)
 
 	return NULL;
 }
-void esperar_conexiones(int server_fd)
+void esperar_conexiones(int server_fd, int server_interrupciones_fd)
 {
 	while (true)
 	{
@@ -262,11 +284,26 @@ void esperar_conexiones(int server_fd)
 		int cod_op = recibir_operacion(*conexion);
 
 		pthread_t hilo;
+		pthread_t hilo_int;
 
 		switch (cod_op)
 		{
 		case HANDSHAKE_CPU:
-			pthread_create(&hilo, NULL, atender_cpu, conexion);
+			int *conexion_int = malloc(sizeof(int));
+			*conexion_int = accept(server_interrupciones_fd, NULL, NULL);
+
+			int cod_op = recibir_operacion(*conexion_int);
+			if (cod_op == HANDSHAKE_CPU)
+			{
+				log_error(logger, "No recibi un handshake");
+				return; // ver si aca dejamos asi o continue
+			}
+
+			args_con_cpu *args = malloc(sizeof(args_con_cpu));
+			args->conexion = conexion;
+			args->conexion_int = conexion_int;
+
+			pthread_create(&hilo, NULL, atender_cpu, args);
 			pthread_detach(hilo);
 			break;
 		case HANDSHAKE_IO:
@@ -628,29 +665,26 @@ void marcar_cpu_libre(int id_cpu)
 	pthread_mutex_unlock(&mutex_lista_cpu);
 }
 
-int obtener_y_ocupar_cpu(int *id_cpu, t_proceso *proceso)
+// Agregamos int *conexion_int a los parámetros
+int obtener_y_ocupar_cpu(int *id_cpu, int *conexion_int, t_proceso *proceso) 
 {
-	int socket_cpu = -1;
-
-	pthread_mutex_lock(&mutex_lista_cpu);
-
-	for (int i = 0; i < list_size(lista_conexiones_cpu); i++)
-	{
-		conexion_cpu *cpu_actual = list_get(lista_conexiones_cpu, i);
-
-		if (cpu_actual->ocupada == false)
-		{
-			cpu_actual->ocupada = true;
-			cpu_actual->proceso_actual = proceso; // ¡Le asignamos el proceso a esta CPU!
-			socket_cpu = cpu_actual->conexion;
-			*id_cpu = cpu_actual->id;
-			break;
-		}
-	}
-
-	pthread_mutex_unlock(&mutex_lista_cpu);
-
-	return socket_cpu;
+    int socket_dispatch = -1;
+    pthread_mutex_lock(&mutex_lista_cpu);
+    for (int i = 0; i < list_size(lista_conexiones_cpu); i++)
+    {
+        conexion_cpu *cpu = list_get(lista_conexiones_cpu, i);
+        if (!cpu->ocupada)
+        {
+            cpu->ocupada = true;
+            cpu->proceso_actual = proceso;
+            *id_cpu = cpu->id;
+            *conexion_int = cpu->conexion_int; 
+            socket_dispatch = cpu->conexion;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&mutex_lista_cpu);
+    return socket_dispatch;
 }
 
 t_proceso *obtener_siguiente_proceso_ready()
@@ -727,6 +761,8 @@ void *hilo_cronometro_rr(void *args)
 	// 3. Si sigue corriendo en ESA CPU, lo interrumpimos
 	if (sigue_corriendo)
 	{
+
+		// aca hago signal
 		log_debug(logger, "Terminó el Quantum. Enviando INTERRUPCION a CPU %d (PID: %d)", arg->id_cpu, arg->pid_esperado);
 
 		t_paquete *paquete_int = crear_paquete(INTERRUPCION);
@@ -738,7 +774,7 @@ void *hilo_cronometro_rr(void *args)
 		op_code motivo = FIN_QUANTUM;
 		agregar_a_paquete(paquete_int, &motivo, sizeof(op_code));
 
-		enviar_paquete(paquete_int, arg->socket_cpu);
+		enviar_paquete(paquete_int, arg->conexion_int);
 		eliminar_paquete(paquete_int);
 	}
 
