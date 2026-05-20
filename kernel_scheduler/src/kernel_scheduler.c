@@ -122,7 +122,7 @@ int main(int argc, char *argv[])
 
 	// libero memoria
 
-	liberar_conexion(conexion_kernel_memory);
+	//liberar_conexion(conexion_kernel_memory);
 	queue_destroy_and_destroy_elements(estado_new, destruir_proceso);
 	sem_destroy(&sem_hay_en_estado_new);
 	pthread_mutex_destroy(&mutex_estado_new);
@@ -297,9 +297,8 @@ void esperar_conexiones(int server_fd, int server_interrupciones_fd)
 		case HANDSHAKE_CPU:
 			int *conexion_int = malloc(sizeof(int));
 			*conexion_int = accept(server_interrupciones_fd, NULL, NULL);
-
 			int cod_op = recibir_operacion(*conexion_int);
-			if (cod_op == HANDSHAKE_CPU)
+			if (cod_op != HANDSHAKE_CPU)
 			{
 				log_error(logger, "No recibi un handshake");
 				return; // ver si aca dejamos asi o continue
@@ -317,7 +316,7 @@ void esperar_conexiones(int server_fd, int server_interrupciones_fd)
 			pthread_detach(hilo);
 			break;
 		default:
-			log_error(logger, "No recibi un handshake");
+			log_error(logger, "No recibi un handshakeeeee");
 			return; // ver si aca dejamos asi o continue
 		}
 	}
@@ -358,25 +357,20 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 	{
 		int cod_op = recibir_operacion(conexion);
 		t_list *paquete;
-		char *nombre_archivo;
-		int prioridad;
 		t_proceso *proceso;
 
 		switch (cod_op)
 		{
-		case INIT_PROC:
+		case SYSCALL:
+		{
 			paquete = recibir_paquete(conexion);
-
-			nombre_archivo = (char *)list_get(paquete, 0);
-			prioridad = *(int *)list_get(paquete, 1);
-
-			crear_proceso(nombre_archivo, prioridad);
-
-			list_destroy_and_destroy_elements(paquete, free);
+			cod_instruccion syscall = *(cod_instruccion *)list_get(paquete, 0);
+			int pid = *(int *)list_get(paquete, 1);
+			procesar_syscall(syscall, pid, conexion, id_cpu, paquete);
 			break;
-
+		}
 		case CPU_DISPONIBLE:
-
+		{
 			paquete = recibir_paquete(conexion);
 			marcar_cpu_libre(id_cpu);
 
@@ -387,9 +381,65 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 			sem_post(&sem_cpus_libres);
 			break;
 
+		}
+			// Adentro de tu switch(cod_op) en recibir_operaciones_cpu:
+
+		case FIN_QUANTUM:
+		{
+			// 1. Limpiamos el socket recibiendo el paquete (CPU te manda el PID adentro)
+			paquete = recibir_paquete(conexion);
+			// int pid_devuelto = *(int*)list_get(paquete, 0); // Por si lo querés usar
+			list_destroy_and_destroy_elements(paquete, free);
+
+			// 2. Desvinculamos al proceso de la butaca de la CPU
+			t_proceso *proceso_desalojado = liberar_cpu_y_obtener_proceso(id_cpu);
+
+			// 3. ¡Habilitamos la CPU para el próximo cliente!
+			sem_post(&sem_cpus_libres);
+
+			// 4. Log obligatorio de la cátedra para el desalojo[cite: 7]
+			log_info(logger, "## (%d) - Desalojado por fin de quantum", proceso_desalojado->pid);
+
+			// 5. Cambiamos el estado y lo mandamos al fondo de la cola READY
+			proceso_desalojado->estado = READY;
+			pthread_mutex_lock(&mutex_estado_ready);
+			list_add(estado_ready, proceso_desalojado);
+			pthread_mutex_unlock(&mutex_estado_ready);
+
+			// 6. ¡Tocamos la campana! Le avisamos al PCP que hay un proceso esperando
+			sem_post(&sem_ready);
+
+			break;
+		}
+		case -1:
+		{
+			log_error(logger, "CPU %d desconectado", id_cpu);
+			sacar_cpu_de_lista_por_id(id_cpu);
+			return;
+		}
+		default:
+			break;
+	}
+}}
+
+void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu, t_list *paquete) {
+	char *nombre_archivo;
+	int prioridad;
+
+	switch(syscall) 
+	{
+		case INIT_PROC:
+		{
+			nombre_archivo = (char *)list_get(paquete, 2);
+			prioridad = *(int *)list_get(paquete, 3);
+
+			crear_proceso(nombre_archivo, prioridad);
+
+			list_destroy_and_destroy_elements(paquete, free);
+			break;
+		}
 		case EXIT:
 		{
-
 			paquete = recibir_paquete(conexion);
 			list_destroy_and_destroy_elements(paquete, free);
 
@@ -408,8 +458,7 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 		}
 		case SLEEP:
 		{
-			paquete = recibir_paquete(conexion);
-			int tiempo_sleep = *(int *)list_get(paquete, 0);
+			int tiempo_sleep = *(int *)list_get(paquete, 2);
 			list_destroy_and_destroy_elements(paquete, free);
 
 			t_proceso *proceso_bloqueado = liberar_cpu_y_obtener_proceso(id_cpu);
@@ -442,10 +491,9 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 		case STDIN:
 		{
 			// 1. Recibimos los datos de la CPU y limpiamos el socket
-			paquete = recibir_paquete(conexion);
 			// Asumo que el registro de dirección y tamaño son uint32_t o int, castealo según cómo lo mandes
-			uint32_t direccion_logica = *(uint32_t *)list_get(paquete, 0);
-			uint32_t tamanio_a_leer = *(uint32_t *)list_get(paquete, 1);
+			uint32_t direccion_logica = *(uint32_t *)list_get(paquete, 2);
+			uint32_t tamanio_a_leer = *(uint32_t *)list_get(paquete, 3);
 			list_destroy_and_destroy_elements(paquete, free);
 
 			// 2. Liberamos la CPU para que atienda otro proceso
@@ -475,13 +523,11 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 			// Paso D: Al recibir el OK de memoria, pasar el proceso a READY y hacer sem_post(&sem_ready).
 			break;
 		}
-
 		case STDOUT:
 		{
 			// 1. Recibimos los datos de la CPU y limpiamos el socket
-			paquete = recibir_paquete(conexion);
-			uint32_t direccion_logica = *(uint32_t *)list_get(paquete, 0);
-			uint32_t tamanio_a_imprimir = *(uint32_t *)list_get(paquete, 1);
+			uint32_t direccion_logica = *(uint32_t *)list_get(paquete, 2);
+			uint32_t tamanio_a_imprimir = *(uint32_t *)list_get(paquete, 3);
 			list_destroy_and_destroy_elements(paquete, free);
 
 			// 2. Liberamos la CPU para que atienda otro proceso
@@ -511,40 +557,9 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 			// Paso D: Al recibir el OK de la IO, pasar el proceso a READY y hacer sem_post(&sem_ready).
 			break;
 		}
-			// Adentro de tu switch(cod_op) en recibir_operaciones_cpu:
-
-		case FIN_QUANTUM:
-
-			// 1. Limpiamos el socket recibiendo el paquete (CPU te manda el PID adentro)
-			paquete = recibir_paquete(conexion);
-			// int pid_devuelto = *(int*)list_get(paquete, 0); // Por si lo querés usar
-			list_destroy_and_destroy_elements(paquete, free);
-
-			// 2. Desvinculamos al proceso de la butaca de la CPU
-			t_proceso *proceso_desalojado = liberar_cpu_y_obtener_proceso(id_cpu);
-
-			// 3. ¡Habilitamos la CPU para el próximo cliente!
-			sem_post(&sem_cpus_libres);
-
-			// 4. Log obligatorio de la cátedra para el desalojo[cite: 7]
-			log_info(logger, "## (%d) - Desalojado por fin de quantum", proceso_desalojado->pid);
-
-			// 5. Cambiamos el estado y lo mandamos al fondo de la cola READY
-			proceso_desalojado->estado = READY;
-			pthread_mutex_lock(&mutex_estado_ready);
-			list_add(estado_ready, proceso_desalojado);
-			pthread_mutex_unlock(&mutex_estado_ready);
-
-			// 6. ¡Tocamos la campana! Le avisamos al PCP que hay un proceso esperando
-			sem_post(&sem_ready);
-
-			break;
-
 		case MUTEX_CREATE:
 		{
-			paquete = recibir_paquete(conexion);
-			char *nombre_mutex = list_get(paquete, 0);
-
+			char *nombre_mutex = list_get(paquete, 2);
 			pthread_mutex_lock(&mutex_lista_mutex);
 			if (buscar_mutex_por_nombre(nombre_mutex) == NULL)
 			{
@@ -556,20 +571,17 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 				log_debug(logger, "Mutex creado: %s", nombre_mutex);
 			}
 			pthread_mutex_unlock(&mutex_lista_mutex);
-
 			list_destroy_and_destroy_elements(paquete, free);
-
 			// Le avisamos a la CPU que puede seguir ejecutando.
 			// Esto implica que en la CPU tenés que hacer un recv después de mandar la Syscall.
 			// Para el Check 2 podés mandar un op_code genérico o el mismo MUTEX_CREATE de vuelta.
-			op_code confirmacion = MUTEX_CREATE;
+			op_code confirmacion = SYSCALL;
 			send(conexion, &confirmacion, sizeof(op_code), 0);
 			break;
 		}
 		case MUTEX_LOCK:
 		{
-			paquete = recibir_paquete(conexion);
-			char *nombre_mutex = list_get(paquete, 0);
+			char *nombre_mutex = list_get(paquete, 2);
 
 			// Obtenemos qué proceso lo está pidiendo mirando la butaca de la CPU
 			t_proceso *proceso_solicitante = NULL;
@@ -604,7 +616,7 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 				pthread_mutex_unlock(&mutex_lista_mutex);
 
 				// Le avisamos a la CPU que continúe
-				op_code confirmacion = MUTEX_LOCK;
+				op_code confirmacion = SYSCALL;
 				send(conexion, &confirmacion, sizeof(op_code), 0);
 			}
 			else
@@ -629,8 +641,7 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 		}
 		case MUTEX_UNLOCK:
 		{
-			paquete = recibir_paquete(conexion);
-			char *nombre_mutex = list_get(paquete, 0);
+			char *nombre_mutex = list_get(paquete, 2);
 
 			t_proceso *proceso_liberador = NULL;
 			pthread_mutex_lock(&mutex_lista_cpu);
@@ -680,16 +691,9 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 			pthread_mutex_unlock(&mutex_lista_mutex);
 
 			// Le avisamos a la CPU que continúe ejecutando
-			op_code confirmacion = MUTEX_UNLOCK;
+			op_code confirmacion = SYSCALL;
 			send(conexion, &confirmacion, sizeof(op_code), 0);
 			list_destroy_and_destroy_elements(paquete, free);
-			break;
-		}
-		case -1:
-			log_error(logger, "CPU %d desconectado", id_cpu);
-			sacar_cpu_de_lista_por_id(id_cpu);
-			return;
-		default:
 			break;
 		}
 	}

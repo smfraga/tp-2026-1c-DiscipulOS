@@ -27,7 +27,7 @@ int main(int argc, char *argv[]) {
 	
 	handshake(tamanio, conexion_kernel_memory);
 
-    liberar_conexion(conexion_kernel_memory);
+    // liberar_conexion(conexion_kernel_memory);
 
 	esperar_conexiones(server_fd);
     log_destroy(logger);

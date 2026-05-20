@@ -120,6 +120,7 @@ void handshake(char *pid0, int conexion);
 void destruir_proceso(void *elemento);
 void crear_proceso(char *nombre_archivo, int prioridad);
 void recibir_operaciones_cpu(int conexion, int id_cpu);
+void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu, t_list *paquete);
 void *planificador_largo_plazo(void *arg);
 void *escuchar_kernel_memory(void *arg);
 void *planificador_corto_plazo(void *arg);

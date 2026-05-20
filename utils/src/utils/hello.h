@@ -44,6 +44,7 @@ typedef enum
     CPU_DISPONIBLE,
     INTERRUPCION,
     FIN_QUANTUM,
+    SYSCALL,
 
     // KERNEL MEMORY Y CPU
     SOLICITUD_CONTEXTO_EJECUCION,
@@ -67,6 +68,7 @@ typedef enum
     RESPUESTA_CREAR_PROCESO,
     CONSULTA_ESPACIO_MEMORIA,
     RESPUESTA_ESPACIO_MEMORIA,
+    SUSPENDER_PROCESO
 
 } op_code;
 
@@ -132,9 +134,9 @@ typedef enum
 
 typedef enum
 {
-    STDIN,
-    STDOUT,
-    SLEEP,
+    T_STDIN,
+    T_STDOUT,
+    T_SLEEP,
     INVALID_IO
 } t_tipo_io;
 

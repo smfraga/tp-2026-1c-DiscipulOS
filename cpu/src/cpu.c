@@ -42,9 +42,9 @@ int main(int argc, char *argv[])
 	ciclo_principal(conexion_kernel_scheduler, conexion_kernel_memory, id);
 
 	pthread_mutex_destroy(&mutex_cpu);
-	liberar_conexion(conexion_kernel_memory);
-	liberar_conexion(conexion_kernel_scheduler);
-	liberar_conexion(conexion_memory_stick);
+	//liberar_conexion(conexion_kernel_memory);
+	//liberar_conexion(conexion_kernel_scheduler);
+	//liberar_conexion(conexion_memory_stick);
 	log_destroy(logger);
 	config_destroy(config);
 
@@ -82,13 +82,13 @@ void *escuchar_interrupciones(void *arg)
 		case INTERRUPCION:
 			t_list *paquete_interrupcion = recibir_paquete(conexion);
 			int pid_recibido = *(int *)list_get(paquete_interrupcion, 0);
-			// op_code motivo = *(op_code *)list_get(paquete_interrupcion, 1);
+			op_code motivo = *(op_code *)list_get(paquete_interrupcion, 1);
 
 			pthread_mutex_lock(&mutex_cpu);
 			if (pid_en_ejecucion == pid_recibido)
 			{
 				interrupcion_pendiente = true;
-				// motivo_actual_interrupcion = motivo;
+				motivo_actual_interrupcion = motivo;
 			}
 			pthread_mutex_unlock(&mutex_cpu);
 
@@ -322,46 +322,58 @@ void enviar_contexto_ejecucion(int pid, int conexion_kernel_memory)
 
 void enviar_syscall(int pid, int conexion_kernel_scheduler, cod_instruccion syscall, char **instruccion_parseada)
 {
-	t_paquete *paquete = crear_paquete((op_code)syscall);
+	t_paquete *paquete = crear_paquete(SYSCALL);
+	agregar_a_paquete(paquete, &syscall, sizeof(cod_instruccion));
 	agregar_a_paquete(paquete, &pid, sizeof(int));
-
 	switch (syscall)
 	{
 	case MUTEX_CREATE:
 	case MUTEX_LOCK:
 	case MUTEX_UNLOCK:
+	{	
 		char *nombre_mutex = instruccion_parseada[1];
 		int tamanio_nombre = strlen(nombre_mutex) + 1;
 		agregar_a_paquete(paquete, nombre_mutex, tamanio_nombre);
 		break;
+	}
 	case MEM_ALLOC:
+	{
 		int id_segmento_alloc = atoi(instruccion_parseada[1]);
 		int tamanio_alloc = atoi(instruccion_parseada[2]);
 		agregar_a_paquete(paquete, &id_segmento_alloc, sizeof(int));
 		agregar_a_paquete(paquete, &tamanio_alloc, sizeof(int));
 		break;
+	}
 	case MEM_FREE:
+	{
 		int id_segmento_free = atoi(instruccion_parseada[1]);
 		agregar_a_paquete(paquete, &id_segmento_free, sizeof(int));
 		break;
+	}
 	case SLEEP:
+	{
 		int tiempo = atoi(instruccion_parseada[1]);
 		agregar_a_paquete(paquete, &tiempo, sizeof(int));
 		break;
+	}
 	case STDOUT:
 	case STDIN:
+	{
 		uint32_t direccion_logica = leer_registro(instruccion_parseada[1]);
 		uint32_t tamanio_io = leer_registro(instruccion_parseada[2]);
 		agregar_a_paquete(paquete, &direccion_logica, sizeof(uint32_t));
 		agregar_a_paquete(paquete, &tamanio_io, sizeof(uint32_t));
 		break;
+	}
 	case INIT_PROC:
+	{
 		char *path_archivo = instruccion_parseada[1];
 		int prioridad = atoi(instruccion_parseada[2]);
 		int tamanio_path_archivo = strlen(path_archivo) + 1;
 		agregar_a_paquete(paquete, path_archivo, tamanio_path_archivo);
 		agregar_a_paquete(paquete, &prioridad, sizeof(int));
 		break;
+	}
 	case EXIT:
 		break;
 	default:
@@ -370,6 +382,18 @@ void enviar_syscall(int pid, int conexion_kernel_scheduler, cod_instruccion sysc
 
 	enviar_paquete(paquete, conexion_kernel_scheduler);
 	eliminar_paquete(paquete);
+}
+
+void loggear_estado_registros(int pid) {
+    log_debug(logger, "PID: %d - Registros [PC: %u | AX: %u | BX: %u | CX: %u | DX: %u | EAX: %u | EBX: %u]",
+              pid, 
+              registros.pc, 
+              (uint32_t)registros.ax, 
+              (uint32_t)registros.bx, 
+              (uint32_t)registros.cx, 
+              (uint32_t)registros.dx, 
+              registros.eax, 
+              registros.ebx);
 }
 
 bool etapa_execute_instruccion(char **instruccion_parseada, cod_instruccion instruccion_code, int pid, bool *pc_modificado, int conexion_kernel_memory, int conexion_kernel_scheduler)
@@ -491,6 +515,9 @@ void ejecutar_ciclo_instruccion(int pid, int conexion_kernel_memory, int conexio
 		bool pc_modificado = false;
 		proceso_ejecutando = etapa_execute_instruccion(instruccion_parseada, instruccion_code, pid, &pc_modificado, conexion_kernel_memory, conexion_kernel_scheduler);
 
+		if (proceso_ejecutando) {
+            loggear_estado_registros(pid);
+        }
 		if (proceso_ejecutando && !pc_modificado)
 		{
 			registros.pc++;

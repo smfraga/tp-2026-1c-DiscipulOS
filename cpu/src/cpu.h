@@ -10,7 +10,7 @@ op_code motivo_actual_interrupcion;
 
 void handshake(int id, int conexion);
 void informar_disponibilidad_cpu(int conexion_kernel_scheduler, int id);
-void* escuchar_kernel_scheduler(void* arg);
+void* escuchar_interrupciones(void* arg);
 void recibir_contexto_ejecucion(int conexion, t_registros* registros_actualizados);
 void solicitar_contexto_ejecucion(int pid, int conexion);
 char* etapa_fetch_instruccion(int pid, uint32_t pc, int conexion);
@@ -24,6 +24,7 @@ void ejecutar_instruccion_sub(char* registro_destino, char* registro_origen);
 bool ejecutar_instruccion_jnz(char* registro, char* instruccion);
 void enviar_contexto_ejecucion(int pid, int conexion_kernel_memory);
 void enviar_syscall(int pid, int conexion_kernel_memory, cod_instruccion syscall, char** instruccion_parseada);
+void loggear_estado_registros(int pid);
 bool etapa_execute_instruccion(char** instruccion_parseada, cod_instruccion instruccion_code, int pid, bool* pc_modificado, int conexion_kernel_memory, int conexion_kernel_scheduler);
 op_code etapa_check_interruption(int pid);
 void devolver_pid(int pid, int conexion_kernel_scheduler, op_code motivo);
