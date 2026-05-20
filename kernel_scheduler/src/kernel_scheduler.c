@@ -96,7 +96,7 @@ int main(int argc, char *argv[])
 	conexion_kernel_memory = conectar_con_modulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config); // CONEXION COMO CLIENTE
 	log_info(logger, "## Conectado a Kernel Memory");
 
-	handshake(path_incial, conexion_kernel_memory);
+	handshake(index_pid, conexion_kernel_memory);
 
 	// creo hilo para escuchar a la memory
 	pthread_create(&hilo_memory, NULL, escuchar_kernel_memory, NULL);
@@ -322,10 +322,10 @@ void esperar_conexiones(int server_fd, int server_interrupciones_fd)
 	}
 }
 
-void handshake(char *pid0, int conexion)
+void handshake(int pid0, int conexion)
 {
 	t_paquete *paquete = crear_paquete(HANDSHAKE_KERNEL_SCHEDULER);
-	agregar_a_paquete(paquete, pid0, (strlen(pid0) + 1));
+	agregar_a_paquete(paquete, &pid0, sizeof(int));
 	enviar_paquete(paquete, conexion);
 	eliminar_paquete(paquete);
 }

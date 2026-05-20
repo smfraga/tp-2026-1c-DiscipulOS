@@ -116,7 +116,7 @@ t_mutex* buscar_mutex_por_nombre(char* nombre);
 void *atender_cpu(void *arg);
 void *atender_io(void *arg);
 void esperar_conexiones(int server_fd, int server_interrupciones_fd);
-void handshake(char *pid0, int conexion);
+void handshake(int pid0, int conexion);
 void destruir_proceso(void *elemento);
 void crear_proceso(char *nombre_archivo, int prioridad);
 void recibir_operaciones_cpu(int conexion, int id_cpu);
