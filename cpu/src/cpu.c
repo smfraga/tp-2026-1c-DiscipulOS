@@ -24,16 +24,21 @@ int main(int argc, char *argv[])
 
 	pthread_mutex_init(&mutex_cpu, NULL);
 
+	conexiones_memory_sticks = list_create();
+	pthread_mutex_init(&mutex_conexiones_ms, NULL);
+
+	tabla_segmentos_actual = list_create();
+	pthread_mutex_init(&mutex_tabla_segmentos, NULL);
+
+	
 	int conexion_kernel_memory = conectar_con_modulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config);
 	int conexion_kernel_scheduler = conectar_con_modulo("IP_KERNEL_SCHEDULER", "PUERTO_KERNEL_SCHEDULER", config);
 	int conexion_interrupciones = conectar_con_modulo("IP_KERNEL_SCHEDULER", "PUERTO_INTERRUPCIONES", config);
-	int conexion_memory_stick = conectar_con_modulo("IP_MEMORY_STICK", "PUERTO_MEMORY_STICK", config);
 	log_debug(logger, "CPU %d conectada y esperando", id);
 
 	handshake(id, conexion_kernel_memory);
 	handshake(id, conexion_kernel_scheduler);
 	handshake(id, conexion_interrupciones);
-	handshake(id, conexion_memory_stick);
 
 	pthread_t hilo_interrupciones;
 	pthread_create(&hilo_interrupciones, NULL, escuchar_interrupciones, &conexion_interrupciones);
@@ -42,6 +47,10 @@ int main(int argc, char *argv[])
 	ciclo_principal(conexion_kernel_scheduler, conexion_kernel_memory, id);
 
 	pthread_mutex_destroy(&mutex_cpu);
+	pthread_mutex_destroy(&mutex_tabla_segmentos);
+	pthread_mutex_destroy(&mutex_conexiones_ms);
+	list_destroy_and_destroy_elements(tabla_segmentos_actual, free);
+	list_destroy_and_destroy_elements(conexiones_memory_sticks, free);
 	//liberar_conexion(conexion_kernel_memory);
 	//liberar_conexion(conexion_kernel_scheduler);
 	//liberar_conexion(conexion_memory_stick);
@@ -116,6 +125,24 @@ void recibir_contexto_ejecucion(int conexion, t_registros *registros)
 
 	t_registros *registros_recibidos = list_get(contexto, 0);
 	*registros = *registros_recibidos;
+
+	/*pthread_mutex_lock(&mutex_tabla_segmentos);
+	list_clean_and_destroy_elements(tabla_segmentos_actual, free);
+
+	int *cantidad_segmentos = list_get(contexto, 1);
+	int indice_lista = 2;
+
+	for(int i = 0; i < *cantidad_segmentos; i++) {
+        t_segmento *segmento = malloc(sizeof(t_segmento));
+		segmento->id_segmento = *(int *)list_get(contexto, indice_lista++);
+		segmento->base_logica = *(uint32_t *)list_get(contexto, indice_lista++);
+		segmento->tamanio = *(uint32_t *)list_get(contexto, indice_lista++);
+		segmento->ip_memory_sticks = strdup((char *)list_get(contexto, indice_lista++));
+		segmento->puerto_memory_sticks = strdup((char *)list_get(contexto, indice_lista++));
+		segmento->base_fisica = *(uint32_t *)list_get(contexto, indice_lista++);
+		list_add(tabla_segmentos_actual, segmento);
+    }
+	pthread_mutex_unlock(&mutex_tabla_segmentos);*/
 
 	list_destroy_and_destroy_elements(contexto, free);
 }
@@ -220,6 +247,36 @@ char **etapa_decode_instruccion(char *instruccion, cod_instruccion *instruccion_
 	return instruccion_parseada;
 }
 
+/*int obtener_socket_memory_stick(char *ip, char *puerto, t_config *config, int id)
+{
+	pthread_mutex_lock(&mutex_conexiones_ms);
+	for (int i = 0; i < list_size(conexiones_memory_sticks); i++)
+	{
+		t_conexion_ms *conexion = list_get(conexiones_memory_sticks, i);
+		if (strcmp(conexion->ip, ip) == 0 && strcmp(conexion->puerto, puerto) == 0)
+		{
+			pthread_mutex_unlock(&mutex_conexiones_ms);
+			return conexion->socket;
+		}
+	}
+	pthread_mutex_unlock(&mutex_conexiones_ms);
+	
+	int nuevo_socket = conectar_con_modulo(ip, puerto, config);
+	handshake(id, nuevo_socket);
+
+	t_conexion_ms *nueva_conexion = malloc(sizeof(t_conexion_ms));
+	nueva_conexion->ip = strdup(ip);
+	nueva_conexion->puerto = strdup(puerto);
+	nueva_conexion->socket = nuevo_socket;
+
+	pthread_mutex_lock(&mutex_conexiones_ms);
+	list_add(conexiones_memory_sticks, nueva_conexion);
+	pthread_mutex_unlock(&mutex_conexiones_ms);
+
+	return nuevo_socket;
+
+}*/
+
 uint32_t leer_registro(char *nombre_registro)
 {
 	if (strcmp(nombre_registro, "PC") == 0)
@@ -273,6 +330,19 @@ void escribir_registro(char *nombre_registro, uint32_t valor)
 		registros.di = valor;
 }
 
+/*t_segmento *buscar_segmento_por_direccion(uint32_t direccion_logica) {
+    pthread_mutex_lock(&mutex_tabla_segmentos);
+    for(int i = 0; i < list_size(tabla_segmentos_actual); i++) {
+        t_segmento *segmento = list_get(tabla_segmentos_actual, i);
+        if(direccion_logica >= segmento->base_logica && direccion_logica < (segmento->base_logica + segmento->tamanio)) {
+            pthread_mutex_unlock(&mutex_tabla_segmentos);
+            return segmento;
+        }
+    }
+    pthread_mutex_unlock(&mutex_tabla_segmentos);
+    return NULL;
+}*/
+
 void ejecutar_instruccion_set(char *registro, char *valor)
 {
 	uint32_t numero = (uint32_t)atoi(valor);
@@ -308,6 +378,38 @@ bool ejecutar_instruccion_jnz(char *registro, char *instruccion)
 	}
 	return false;
 }
+
+/*bool ejecutar_instruccion_mov_in(char *registro) 
+{
+	uint32_t direccion_logica = leer_registro(registro);
+	t_segmento *segmento = buscar_segmento_por_direccion(direccion_logica);
+	if (segmento == NULL) {
+		log_error(logger, "Dirección lógica %u no pertenece a ningún segmento.", direccion_logica);
+		return false;
+	}
+	int socket_memory_stick = obtener_socket_memory_stick(segmento->ip_memory_sticks, segmento->puerto_memory_sticks, config, id);
+	
+	t_paquete *paquete = crear_paquete(SOLICITUD_LECTURA);
+	uint32_t desplazamiento = direccion_logica - segmento->base_logica;
+	agregar_a_paquete(paquete, &desplazamiento, sizeof(uint32_t));
+	agregar_a_paquete(paquete, &registros.ax, sizeof(uint32_t)); // suponemos que el tamaño a leer está en AX
+	enviar_paquete(paquete, socket_memory_stick);
+	eliminar_paquete(paquete);
+
+	int cod_op = recibir_operacion(socket_memory_stick);
+	if (cod_op == RESPUESTA_LECTURA)
+	{
+		t_list *respuesta = recibir_paquete(socket_memory_stick);
+		void *contenido_leido = list_get(respuesta, 0);
+		escribir_registro(registro, *(uint32_t *)contenido_leido); // suponemos que el contenido leído es un uint32_t
+		list_destroy_and_destroy_elements(respuesta, free);
+		log_debug(logger, "Instrucción MOV_IN ejecutada correctamente");
+		return true;
+	} else {
+		log_error(logger, "Error al recibir la respuesta de lectura del Memory Stick.");
+		return false;
+	}
+}*/
 
 void enviar_contexto_ejecucion(int pid, int conexion_kernel_memory)
 {
@@ -412,11 +514,11 @@ bool etapa_execute_instruccion(char **instruccion_parseada, cod_instruccion inst
 		break;
 	case MOV_IN:
 		log_info(logger, "## PID: %d  - Ejecutando: %s - %s", pid, nombre_instruccion, instruccion_parseada[1]);
-		// implementar como ejecutar la instruccion mov_in
+		// seguir_ejecutando = ejecutar_instruccion_mov_in(instruccion_parseada[1]);
 		break;
 	case MOV_OUT:
 		log_info(logger, "## PID: %d  - Ejecutando: %s - %s", pid, nombre_instruccion, instruccion_parseada[1]);
-		// implementar como ejecutar la instruccion mov_out
+		// seguir_ejecutando = ejecutar_instruccion_mov_out(instruccion_parseada[1]);
 		break;
 	case SUM:
 		log_info(logger, "## PID: %d  - Ejecutando: %s - %s %s", pid, nombre_instruccion, instruccion_parseada[1], instruccion_parseada[2]);
@@ -432,7 +534,7 @@ bool etapa_execute_instruccion(char **instruccion_parseada, cod_instruccion inst
 		break;
 	case COPY_MEM:
 		log_info(logger, "## PID: %d  - Ejecutando: %s - %s", pid, nombre_instruccion, instruccion_parseada[1]);
-		// implementar como ejecutar la instruccion copy_mem
+		// seguir_ejecutando = ejecutar_instruccion_copy_mov(instruccion_parseada[1]);
 		break;
 
 	// Syscalls
