@@ -241,6 +241,12 @@ void *atender_cpu(void *conexion)
 
 	log_info(logger, "## CPU %d Conectada", id);
 
+	uint32_t tamanio_maximo_segmento = config_get_int_value(config, "SEGMENT_MAX_SIZE");
+	t_paquete *paquete = crear_paquete(TAM_MAX_SEGMENTO);
+	agregar_a_paquete(paquete, &tamanio_maximo_segmento, sizeof(uint32_t));
+	enviar_paquete(paquete, conex_cpu);
+	eliminar_paquete(paquete);
+
 	list_destroy_and_destroy_elements(datos_cpu, free);
 	free(conexion);
 

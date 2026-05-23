@@ -80,7 +80,7 @@ void procesar_lectura(int conexion)
     pthread_mutex_unlock(&mutex_memoria);
 	log_info(logger, "## Lectura de %u bytes", tamanio_a_leer);
 
-    t_paquete* respuesta = crear_paquete(RESPUESTA_LECTURA);
+    t_paquete* respuesta = crear_paquete(RESPUESTA_LECTURA_MEMORIA);
     agregar_a_paquete(respuesta, contenido_leido, tamanio_a_leer);
     enviar_paquete(respuesta, conexion);
     eliminar_paquete(respuesta);
@@ -111,7 +111,7 @@ void procesar_escritura(int conexion)
     pthread_mutex_unlock(&mutex_memoria);
 	log_info(logger, "## Escritura de %u bytes", tamanio_a_escribir);
 
-    t_paquete* respuesta = crear_paquete(CONFIRMACION_ESCRITURA);
+    t_paquete* respuesta = crear_paquete(RESPUESTA_ESCRITURA_MEMORIA);
     enviar_paquete(respuesta, conexion);
     eliminar_paquete(respuesta);
 
@@ -132,12 +132,12 @@ void *atender_cpu_y_km(void* arg)
 
         switch (cod_op) 
         {
-        	case LEER_MEMORIA: 
+        	case SOLICITUD_LECTURA_MEMORIA: 
         	{
             	procesar_lectura(socket_cliente);
             	break;
         	}
-        	case ESCRIBIR_MEMORIA: 
+        	case SOLICITUD_ESCRITURA_MEMORIA: 
         	{
             	procesar_escritura(socket_cliente);
             	break;
