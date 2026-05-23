@@ -575,7 +575,7 @@ void ciclo_principal(int conexion_kernel_scheduler, int conexion_kernel_memory, 
 			pid_en_ejecucion = -1;
 			pthread_mutex_unlock(&mutex_cpu);
 
-			informar_disponibilidad_cpu(conexion_kernel_scheduler, id);
+			//informar_disponibilidad_cpu(conexion_kernel_scheduler, id);
 		} else {
 			log_warning(logger, "Se recibió un código de operación distinto a EJECUTAR_PROCESO");
 		}
