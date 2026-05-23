@@ -5,7 +5,7 @@
 t_list *lista_conexiones_cpu;
 t_list *lista_conexiones_ms;
 int conexion_ks;
-int conex_swap;
+int conexion_swap;
 t_list *lista_procesos;
 char *scripts_basepath;
 t_config *config;
@@ -37,6 +37,14 @@ int main(int argc, char *argv[])
 
 	esperar_conexiones(server_fd);
 
+	log_destroy(logger);
+	config_destroy(config);
+
+	list_destroy_and_destroy_elements(lista_conexiones_cpu, free);
+	list_destroy_and_destroy_elements(lista_conexiones_ms, free);
+
+	list_destroy_and_destroy_elements(lista_procesos, free);
+
 	pthread_mutex_destroy(&mutex_lista_procesos);
 
 	return 0;
@@ -65,13 +73,17 @@ void esperar_conexiones(int server_fd)
 			pthread_detach(hilo);
 			break;
 		case HANDSHAKE_SWAP:
-			pthread_create(&hilo, NULL, atender_swap, conexion);
+			conexion_swap = *conexion;
+			pthread_create(&hilo, NULL, atender_swap, NULL);
 			pthread_detach(hilo);
+			free(conexion);
 			break;
 		case HANDSHAKE_KERNEL_SCHEDULER:
-			log_info(logger, "## Kernel Scheduler Conectado - FD del socket: %d", *conexion);
-			pthread_create(&hilo, NULL, atender_kernel_scheduler, conexion);
+			conexion_ks = *conexion;
+			log_info(logger, "## Kernel Scheduler Conectado - FD del socket: %d", conexion_ks);
+			pthread_create(&hilo, NULL, atender_kernel_scheduler, NULL);
 			pthread_detach(hilo);
+			free(conexion);
 			break;
 		default:
 			log_error(logger, "No se recibio un handshake");
@@ -84,10 +96,8 @@ void esperar_conexiones(int server_fd)
 
 /*---------------------------------------------------KERNEL SCHEDULER-------------------------------------------------------------*/
 
-void *atender_kernel_scheduler(void *conexion)
+void *atender_kernel_scheduler(void *arg)
 {
-	conexion_ks = *(int *)conexion;
-
 	t_list *datos_kernel_scheduler = recibir_paquete(conexion_ks);
 
 	int *puntero_pid0 = list_get(datos_kernel_scheduler, 0);
@@ -95,39 +105,47 @@ void *atender_kernel_scheduler(void *conexion)
 	log_debug(logger, "Recibi el pid0: %d", pid0);
 
 	list_destroy_and_destroy_elements(datos_kernel_scheduler, free);
-	free(conexion);
 
-	recibir_operaciones_ks(conexion_ks);
+	recibir_operaciones_ks();
 
 	return NULL;
 }
 
-void recibir_operaciones_ks(int conexion)
+void recibir_operaciones_ks()
 {
 	while (1)
 	{
-		int cod_op = recibir_operacion(conexion);
+		int cod_op = recibir_operacion(conexion_ks);
 
 		switch (cod_op)
 		{
 		case CREAR_PROCESO:
-			crear_proceso(conexion);
+			crear_proceso();
 			break;
 
 		case CONSULTA_ESPACIO_MEMORIA:
-			responder_espacio_memoria(conexion);
+			responder_espacio_memoria();
+			break;
+
+		case SOLICITUD_LECTURA_MEMORIA:
+			responder_lectura_memoria();
+			break;
+
+		case SOLICITUD_ESCRITURA_MEMORIA:
+			responder_escritura_memoria();
 			break;
 
 		default:
 			log_error(logger, "KS se ha desconectado");
+			close(conexion_ks);
 			return;
 		}
 	}
 }
 
-void crear_proceso(int conexion)
+void crear_proceso()
 {
-	t_list *paquete = recibir_paquete(conexion);
+	t_list *paquete = recibir_paquete(conexion_ks);
 
 	int *puntero_pid = list_get(paquete, 0);
 	int pid_recibido = *puntero_pid;
@@ -152,7 +170,7 @@ void crear_proceso(int conexion)
 
 	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_CREAR_PROCESO);
 	agregar_a_paquete(nuevo_paquete, puntero_pid, sizeof(int));
-	enviar_paquete(nuevo_paquete, conexion);
+	enviar_paquete(nuevo_paquete, conexion_ks);
 
 	free(ruta_completa);
 	list_destroy_and_destroy_elements(paquete, free);
@@ -200,9 +218,9 @@ t_list *cargar_instrucciones(char *ruta_completa)
 	return instrucciones;
 }
 
-void responder_espacio_memoria(int conexion)
+void responder_espacio_memoria()
 {
-	t_list *paquete = recibir_paquete(conexion);
+	t_list *paquete = recibir_paquete(conexion_ks);
 
 	int *puntero_espacio_memoria = list_get(paquete, 0);
 	int espacio_memoria = *puntero_espacio_memoria;
@@ -211,7 +229,7 @@ void responder_espacio_memoria(int conexion)
 
 	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_ESPACIO_MEMORIA);
 	agregar_a_paquete(nuevo_paquete, &mock, sizeof(int));
-	enviar_paquete(nuevo_paquete, conexion);
+	enviar_paquete(nuevo_paquete, conexion_ks);
 
 	eliminar_paquete(nuevo_paquete);
 	list_destroy_and_destroy_elements(paquete, free);
@@ -220,6 +238,58 @@ void responder_espacio_memoria(int conexion)
 int obtener_espacio_memoria(int espacio_memoria)
 {
 	return INT_MAX; // Mock
+}
+
+void responder_lectura_memoria()
+{
+	t_list *paquete = recibir_paquete(conexion_ks);
+	int *puntero_direccion_fisica = list_get(paquete, 0);
+	int direccion_fisica = *puntero_direccion_fisica;
+	int *puntero_tamanio = list_get(paquete, 1);
+	int tamanio = *puntero_tamanio;
+
+	char *contenido = leer_contenido(direccion_fisica, tamanio);
+
+	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_LECTURA_MEMORIA);
+	agregar_a_paquete(nuevo_paquete, contenido, tamanio);
+	enviar_paquete(nuevo_paquete, conexion_ks);
+
+	list_destroy_and_destroy_elements(paquete, free);
+	eliminar_paquete(nuevo_paquete);
+	free(contenido);
+}
+
+char *leer_contenido(int direccion_fisica, int tamanio)
+{
+	// TODO: implementar (aca le mandamos la operacion leer al swap)
+	char *contenido = malloc(tamanio);
+	memset(contenido, 'A', tamanio);
+	return contenido;
+}
+
+void responder_escritura_memoria()
+{
+	t_list *paquete = recibir_paquete(conexion_ks);
+	int *puntero_direccion_fisica = list_get(paquete, 0);
+	int direccion_fisica = *puntero_direccion_fisica;
+	int *puntero_tamanio = list_get(paquete, 1);
+	int tamanio = *puntero_tamanio;
+	char *datos = list_get(paquete, 2);
+
+	bool pudo_escribir = escribir_contenido(direccion_fisica, tamanio, datos);
+
+	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_ESCRITURA_MEMORIA);
+	agregar_a_paquete(nuevo_paquete, &pudo_escribir, sizeof(bool));
+	enviar_paquete(nuevo_paquete, conexion_ks);
+
+	eliminar_paquete(nuevo_paquete);
+	list_destroy_and_destroy_elements(paquete, free);
+}
+
+bool escribir_contenido(int direccion_fisica, int tamanio, char *datos)
+{
+	// TODO: implementar (aca le mandamos la operacion de escribir al swap)
+	return true;
 }
 
 /*---------------------------------------------------CPU-------------------------------------------------------------*/
@@ -269,14 +339,6 @@ void recibir_operaciones_cpu(int conexion)
 			responder_instruccion(conexion);
 			break;
 
-		case SOLICITUD_LECTURA_MEMORIA:
-			responder_lectura_memoria(conexion);
-			break;
-
-		case SOLICITUD_ESCRITURA_MEMORIA:
-			responder_escritura_memoria(conexion);
-			break;
-
 		default:
 			log_error(logger, "CPU se ha desconectado");
 			return;
@@ -322,6 +384,11 @@ void actualizar_contexto_ejecucion(int conexion)
 void actualizar_registros(int pid, t_registros *registros_actualizados)
 {
 	t_proceso *proceso = buscar_proceso(pid);
+	if (proceso == NULL)
+	{
+		log_error(logger, "Intento de acceso a PID %d inexistente", pid);
+		return;
+	}
 	proceso->contexto.registros = *registros_actualizados;
 }
 
@@ -363,64 +430,15 @@ t_proceso *buscar_proceso(int pid)
 char *obtener_instruccion(int pid, uint32_t pc)
 {
 	t_proceso *proceso = buscar_proceso(pid);
+	if (proceso == NULL)
+	{
+		log_error(logger, "Intento de acceso a PID %d inexistente", pid);
+		return "";
+	}
 	t_list *intrucciones = proceso->instrucciones;
 	char *instruccion = list_get(intrucciones, (int)pc);
 	log_info(logger, "## PID: %d - Obtener instrucción: %d - Instrucción: %s", pid, pc, instruccion);
 	return instruccion;
-}
-
-void responder_lectura_memoria(int conexion)
-{
-	t_list *paquete = recibir_paquete(conexion);
-	int *puntero_direccion_fisica = list_get(paquete, 0);
-	int direccion_fisica = *puntero_direccion_fisica;
-	int *puntero_tamanio = list_get(paquete, 1);
-	int tamanio = *puntero_tamanio;
-
-	char *contenido = leer_contenido(direccion_fisica, tamanio);
-
-	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_LECTURA_MEMORIA);
-	agregar_a_paquete(nuevo_paquete, contenido, tamanio);
-	enviar_paquete(nuevo_paquete, conexion);
-
-	list_destroy_and_destroy_elements(paquete, free);
-	eliminar_paquete(nuevo_paquete);
-	free(contenido);
-}
-
-char *leer_contenido(int direccion_fisica, int tamanio)
-{
-	// obtener ms y pedir el contenido
-	char *contenido = malloc(tamanio);
-	memset(contenido, 'A', tamanio);
-	return contenido;
-}
-
-void responder_escritura_memoria(int conexion)
-{
-	t_list *paquete = recibir_paquete(conexion);
-	int *puntero_direccion_fisica = list_get(paquete, 0);
-	int direccion_fisica = *puntero_direccion_fisica;
-	int *puntero_tamanio = list_get(paquete, 1);
-	int tamanio = *puntero_tamanio;
-	char *datos = list_get(paquete, 2);
-
-	bool pudo_escribir = escribir_contenido(direccion_fisica, tamanio, datos);
-
-	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_ESCRITURA_MEMORIA);
-	agregar_a_paquete(nuevo_paquete, &pudo_escribir, sizeof(bool));
-	enviar_paquete(nuevo_paquete, conexion);
-
-	eliminar_paquete(nuevo_paquete);
-	list_destroy_and_destroy_elements(paquete, free);
-}
-
-bool escribir_contenido(int direccion_fisica, int tamanio, char *datos)
-{
-	// verificar si es posible
-	// si es podible, enviar mensaje a ms para q escriba y retornar true
-	// sino, retornar false
-	return true;
 }
 
 /*---------------------------------------------------MEMORY STICK-------------------------------------------------------------*/
@@ -467,11 +485,9 @@ void recibir_operaciones_ms(int conexion)
 
 /*---------------------------------------------------SWAP-------------------------------------------------------------*/
 
-void *atender_swap(void *conexion)
+void *atender_swap(void *arg)
 {
-	conex_swap = *(int *)conexion;
-
-	t_list *datos_swap = recibir_paquete(conex_swap);
+	t_list *datos_swap = recibir_paquete(conexion_swap);
 
 	int *puntero_tamanio_bloque = list_get(datos_swap, 0);
 	int tamanio_bloque = *puntero_tamanio_bloque;
@@ -481,28 +497,27 @@ void *atender_swap(void *conexion)
 	int tamanio_total = *puntero_tamanio_total;
 	log_debug(logger, "Tamanio total del swap: %d", tamanio_total);
 
-	recibir_operaciones_swap(conex_swap);
-
 	list_destroy_and_destroy_elements(datos_swap, free);
-	free(conexion);
+
+	recibir_operaciones_swap();
 
 	return NULL;
 }
 
-void recibir_operaciones_swap(int conexion)
+void recibir_operaciones_swap()
 {
 	while (1)
 	{
-		int cod_op = recibir_operacion(conexion);
+		int cod_op = recibir_operacion(conexion_swap);
 
 		switch (cod_op)
 		{
-		case CREAR_PROCESO:
-			crear_proceso(conexion);
+		case ESCRITURA_EXITOSA:
+			// TODO: implementar
 			break;
 
-		case CONSULTA_ESPACIO_MEMORIA:
-			responder_espacio_memoria(conexion);
+		case LECTURA_EXITOSA:
+			// TODO: implementar
 			break;
 
 		default:
