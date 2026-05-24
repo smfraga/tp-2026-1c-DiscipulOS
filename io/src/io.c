@@ -78,7 +78,7 @@ void escuchar_kernel_scheduler(int conexion, t_tipo_io tipo)
 
             log_info(logger, "## PID: %d - Fin de IO", pid);
 
-            t_paquete *paquete_respuesta = crear_paquete(SLEEP);
+            t_paquete *paquete_respuesta = crear_paquete(T_SLEEP);
             agregar_a_paquete(paquete_respuesta, &pid, sizeof(int));
             enviar_paquete(paquete_respuesta, conexion);
             eliminar_paquete(paquete_respuesta);
@@ -111,7 +111,7 @@ void escuchar_kernel_scheduler(int conexion, t_tipo_io tipo)
 
             log_info(logger, "## PID: %d - Fin de IO", pid);
 
-            t_paquete *paquete_respuesta = crear_paquete(STDIN);
+            t_paquete *paquete_respuesta = crear_paquete(T_STDIN);
             agregar_a_paquete(paquete_respuesta, &pid, sizeof(int));
 
             agregar_a_paquete(paquete_respuesta, texto_formateado, tamanio_a_leer);
@@ -134,7 +134,7 @@ void escuchar_kernel_scheduler(int conexion, t_tipo_io tipo)
 
             log_info(logger, "## PID: %d - Fin de IO", pid);
 
-            t_paquete *paquete_respuesta = crear_paquete(STDOUT);
+            t_paquete *paquete_respuesta = crear_paquete(T_STDOUT);
             agregar_a_paquete(paquete_respuesta, &pid, sizeof(int));
             enviar_paquete(paquete_respuesta, conexion);
             eliminar_paquete(paquete_respuesta);
@@ -153,15 +153,15 @@ t_tipo_io obtener_tipo_io(char *tipo_string)
 {
     if (strcmp(tipo_string, "STDIN") == 0)
     {
-        return STDIN;
+        return T_STDIN;
     }
     else if (strcmp(tipo_string, "STDOUT") == 0)
     {
-        return STDOUT;
+        return T_STDOUT;
     }
     else if (strcmp(tipo_string, "SLEEP") == 0)
     {
-        return SLEEP;
+        return T_SLEEP;
     }
     else
     {
