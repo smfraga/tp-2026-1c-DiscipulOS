@@ -70,6 +70,7 @@ typedef enum
     RESPUESTA_ESPACIO_MEMORIA,
     SUSPENDER_PROCESO
 
+
 } op_code;
 
 typedef struct
