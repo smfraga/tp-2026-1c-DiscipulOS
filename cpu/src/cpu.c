@@ -23,7 +23,7 @@ int main(int argc, char *argv[])
 
 	pthread_mutex_init(&mutex_cpu, NULL);
 
-	conexiones_memory_sticks = list_create();
+	tabla_memory_sticks = list_create();
 	pthread_mutex_init(&mutex_conexiones_ms, NULL);
 
 	tabla_segmentos_actual = list_create();
@@ -50,7 +50,7 @@ int main(int argc, char *argv[])
 	pthread_mutex_destroy(&mutex_tabla_segmentos);
 	pthread_mutex_destroy(&mutex_conexiones_ms);
 	list_destroy_and_destroy_elements(tabla_segmentos_actual, destruir_segmento);
-	list_destroy_and_destroy_elements(conexiones_memory_sticks, destruir_conexion_ms);
+	list_destroy_and_destroy_elements(tabla_memory_sticks, destruir_conexion_ms);
 	//liberar_conexion(conexion_kernel_memory);
 	//liberar_conexion(conexion_kernel_scheduler);
 	//liberar_conexion(conexion_memory_stick);
@@ -90,16 +90,14 @@ void recibir_tamanio_maximo_segmento()
 
 void destruir_segmento(void* elemento) {
     t_segmento* seg = (t_segmento*)elemento;
-    free(seg->ip_memory_sticks);
-    free(seg->puerto_memory_sticks);
-    free(seg);
+	free(seg);
 }
 
 void destruir_conexion_ms(void* elemento) {
-    t_conexion_ms* conn = (t_conexion_ms*)elemento;
-    free(conn->ip);
-    free(conn->puerto);
-    free(conn);
+    t_memory_stick* conexion = (t_memory_stick*)elemento;
+	free(conexion->ip);
+	free(conexion->puerto);
+	free(conexion);
 }
 
 void informar_disponibilidad_cpu()
@@ -195,7 +193,6 @@ char *etapa_fetch_instruccion(int pid, uint32_t pc)
 	if (cod_op == RESPUESTA_INSTRUCCION)
 	{
 		t_list *paquete_recibido = recibir_paquete(conexion_kernel_memory);
-		// asumiendo que el kernel memory manda un string con la instruccion
 		char *instruccion = (char *)list_get(paquete_recibido, 0);
 
 		list_destroy(paquete_recibido);
@@ -352,38 +349,30 @@ bool ejecutar_instruccion_jnz(char *registro, char *instruccion)
 	return false;
 }
 
-int obtener_socket_memory_stick(char *ip, char *puerto)
+int obtener_socket_memory_stick(t_memory_stick *memory_stick)
 {
     pthread_mutex_lock(&mutex_conexiones_ms);
-    for (int i = 0; i < list_size(conexiones_memory_sticks); i++)
-    {
-        t_conexion_ms *conexion = list_get(conexiones_memory_sticks, i);
-        if (strcmp(conexion->ip, ip) == 0 && strcmp(conexion->puerto, puerto) == 0)
-        {
-            pthread_mutex_unlock(&mutex_conexiones_ms);
-            return conexion->socket;
-        }
+    if (memory_stick->socket != -1) {
+        pthread_mutex_unlock(&mutex_conexiones_ms);
+        return memory_stick->socket;
     }
     pthread_mutex_unlock(&mutex_conexiones_ms);
     
-    int nuevo_socket = conectar_con_modulo(ip, puerto, config_cpu);
+    int nuevo_socket = conectar_con_modulo(memory_stick->ip, memory_stick->puerto, config_cpu);
     if(nuevo_socket >= 0) 
 	{
         handshake(nuevo_socket);
         
-        t_conexion_ms *nueva_conexion = malloc(sizeof(t_conexion_ms));
-        nueva_conexion->ip = strdup(ip);
-        nueva_conexion->puerto = strdup(puerto);
-        nueva_conexion->socket = nuevo_socket;
+        memory_stick->socket = nuevo_socket;
 
         pthread_mutex_lock(&mutex_conexiones_ms);
-        list_add(conexiones_memory_sticks, nueva_conexion);
+        list_add(tabla_memory_sticks, memory_stick);
         pthread_mutex_unlock(&mutex_conexiones_ms);
-		log_debug(logger, "Conexión establecida con Memory Stick en %s:%s", ip, puerto);
+		log_debug(logger, "Conexión establecida con Memory Stick en %s:%s", memory_stick->ip, memory_stick->puerto);
     }
 	else 
 	{
-		log_error(logger, "Error al conectar con Memory Stick en %s:%s", ip, puerto);
+		log_error(logger, "Error al conectar con Memory Stick en %s:%s", memory_stick->ip, memory_stick->puerto);
 	}
 
     return nuevo_socket;
@@ -428,7 +417,7 @@ bool pedir_escritura_memory_stick(int socket_ms, uint32_t direccion_fisica, uint
 	eliminar_paquete(paquete);
 
 	int cod_op = recibir_operacion(socket_ms);
-	if (cod_op == RESPUESTA_ESCRITURA_MEMORIA) {
+	if (cod_op == CONFIRMACION_ESCRITURA) {
 		log_debug(logger, "Escritura en Memory Stick exitosa. Dirección física: %u, Tamaño: %u", direccion_fisica, tamanio);
 		return true;
 	} else {
@@ -438,97 +427,164 @@ bool pedir_escritura_memory_stick(int socket_ms, uint32_t direccion_fisica, uint
 	
 }
 
-bool mmu_leer_memoria(uint32_t direccion_logica, uint32_t tamanio_a_leer, void* destino_datos) 
-{
-    uint32_t num_segmento = direccion_logica / tamanio_maximo_segmento;
-    uint32_t desplazamiento = direccion_logica % tamanio_maximo_segmento;
-
+t_segmento* buscar_segmento(uint32_t num_segmento) {
     pthread_mutex_lock(&mutex_tabla_segmentos);
-    t_segmento *segmento_encontrado = NULL;
     for (int i = 0; i < list_size(tabla_segmentos_actual); i++) {
         t_segmento *segmento = list_get(tabla_segmentos_actual, i);
         if (segmento->id == num_segmento) {
-            segmento_encontrado = segmento;
-            break;
+            pthread_mutex_unlock(&mutex_tabla_segmentos);
+            return segmento;
         }
     }
-
-    if (segmento_encontrado == NULL || (desplazamiento + tamanio_a_leer) > segmento_encontrado->tamanio) {
-        pthread_mutex_unlock(&mutex_tabla_segmentos);
-        log_error(logger, "SEG_FAULT en lectura. Dirección lógica: %u", direccion_logica);
-		enviar_contexto_ejecucion(pid_en_ejecucion);
-		devolver_pid(pid_en_ejecucion, SEG_FAULT);
-        return false;
-    }
-
-    uint32_t direccion_fisica = segmento_encontrado->base_fisica + desplazamiento;
-
-    int socket_ms = obtener_socket_memory_stick(segmento_encontrado->ip_memory_sticks, segmento_encontrado->puerto_memory_sticks);
     pthread_mutex_unlock(&mutex_tabla_segmentos);
-
-    if (socket_ms == -1) return false;
-
-
-    void* contenido_leido = pedir_lectura_memory_stick(socket_ms, direccion_fisica, tamanio_a_leer);
-    if (contenido_leido != NULL) {
-        memcpy(destino_datos, contenido_leido, tamanio_a_leer);
-		log_info(logger, "PID: %d - Acción: LEER - Dirección Física: %u - Valor: %u", 
-                 pid_en_ejecucion, direccion_fisica, *(uint32_t*)contenido_leido);
-        free(contenido_leido);
-        return true;
-    }
-    
-    return false;
+    return NULL;
 }
 
-bool mmu_escribir_memoria(uint32_t direccion_logica, uint32_t tamanio_a_escribir, void* contenido) 
-{
-    uint32_t num_segmento = direccion_logica / tamanio_maximo_segmento;
-    uint32_t desplazamiento = direccion_logica % tamanio_maximo_segmento;
-
-    pthread_mutex_lock(&mutex_tabla_segmentos);
-    t_segmento *segmento_encontrado = NULL;
-    for (int i = 0; i < list_size(tabla_segmentos_actual); i++) {
-        t_segmento *segmento = list_get(tabla_segmentos_actual, i);
-        if (segmento->id == num_segmento) {
-            segmento_encontrado = segmento;
-            break;
+t_memory_stick *buscar_memory_stick(uint32_t direccion_fisica_global) {
+    for (int i = 0; i < list_size(tabla_memory_sticks); i++) {
+        t_memory_stick *memory_stick = list_get(tabla_memory_sticks, i);
+        if (direccion_fisica_global >= memory_stick->base_fisica_global && 
+            direccion_fisica_global < (memory_stick->base_fisica_global + memory_stick->tamanio)) {
+            return memory_stick;
         }
     }
+    return NULL;
+}
 
-    if (segmento_encontrado == NULL || (desplazamiento + tamanio_a_escribir) > segmento_encontrado->tamanio) {
-        pthread_mutex_unlock(&mutex_tabla_segmentos);
-        log_error(logger, "SEG_FAULT en escritura. Dirección lógica: %u", direccion_logica);
-		enviar_contexto_ejecucion(pid_en_ejecucion);
-		devolver_pid(pid_en_ejecucion, SEG_FAULT);
+bool mmu_leer_memoria(uint32_t direccion_logica, uint32_t tamanio_a_leer, void* contenido_destino) 
+{
+    uint32_t num_segmento = direccion_logica / tamanio_maximo_segmento;
+    uint32_t desplazamiento_segmento = direccion_logica % tamanio_maximo_segmento;
+
+    t_segmento *segmento = buscar_segmento(num_segmento);
+
+    if (segmento == NULL) {
+        log_error(logger, "Error: Segmento %u no encontrado para la dirección lógica %u", num_segmento, direccion_logica);
         return false;
     }
 
-    uint32_t direccion_fisica = segmento_encontrado->base_fisica + desplazamiento;
-    int socket_ms = obtener_socket_memory_stick(segmento_encontrado->ip_memory_sticks, segmento_encontrado->puerto_memory_sticks);
-    pthread_mutex_unlock(&mutex_tabla_segmentos);
+    if ((desplazamiento_segmento + tamanio_a_leer) > segmento->tamanio) {
+        log_error(logger, "SEG_FAULT en lectura. Dirección Lógica: %u", direccion_logica);
+        enviar_contexto_ejecucion(pid_en_ejecucion);
+        devolver_pid(pid_en_ejecucion, SEG_FAULT);
+        return false;
+    }
 
-    if (socket_ms == -1) return false;
+    uint32_t direccion_fisica_global = segmento->base_fisica + desplazamiento_segmento;
+    uint32_t bytes_restantes = tamanio_a_leer;
+    uint32_t bytes_procesados = 0;
 
-    bool escritura = pedir_escritura_memory_stick(socket_ms, direccion_fisica, tamanio_a_escribir, contenido);
-    
-    if(escritura) {
-        log_info(logger, "PID: %d - Acción: ESCRIBIR - Dirección Física: %u - Valor: %u", 
-                 pid_en_ejecucion, direccion_fisica, *(uint32_t*)contenido);
+
+    while (bytes_restantes > 0) {
+        t_memory_stick *memory_stick = buscar_memory_stick(direccion_fisica_global);
+        
+        if (memory_stick == NULL) {
+            log_error(logger, "Dirección Física %u fuera de rango de Memory Sticks", direccion_fisica_global);
+            return false;
+        }
+
+        uint32_t direccion_fisica_local = direccion_fisica_global - memory_stick->base_fisica_global;
+
+        uint32_t bytes_disponibles_en_ms = memory_stick->tamanio - direccion_fisica_local;
+        
+        uint32_t bytes_a_leer;
+        if (bytes_restantes < bytes_disponibles_en_ms) {
+            bytes_a_leer = bytes_restantes;
+        } else {
+            bytes_a_leer = bytes_disponibles_en_ms;
+        }
+
+        int socket_ms = obtener_socket_memory_stick(memory_stick);
+        if (socket_ms == -1) return false;
+
+        void* contenido_leido = pedir_lectura_memory_stick(socket_ms, direccion_fisica_local, bytes_a_leer);
+        
+        if (contenido_leido == NULL) return false;
+
+        memcpy((uint8_t*)contenido_destino + bytes_procesados, contenido_leido, bytes_a_leer);
+        
+        log_info(logger, "PID: %d - Acción: LEER - Dirección Física: %u - Valor: %u", 
+                 pid_en_ejecucion, direccion_fisica_global, bytes_a_leer);
+                 
+        free(contenido_leido);
+
+        bytes_restantes -= bytes_a_leer;
+        direccion_fisica_global += bytes_a_leer;
+        bytes_procesados += bytes_a_leer;
     }
     
-    return escritura;
+    return true;
+}
+
+bool mmu_escribir_memoria(uint32_t direccion_logica, uint32_t tamanio_a_escribir, void* contenido_a_escribir) 
+{
+    uint32_t num_segmento = direccion_logica / tamanio_maximo_segmento;
+    uint32_t desplazamiento_segmento = direccion_logica % tamanio_maximo_segmento;
+
+    t_segmento *segmento = buscar_segmento(num_segmento);
+
+    if (segmento == NULL) {
+        log_error(logger, "Segmento %u no encontrado para la dirección lógica %u", num_segmento, direccion_logica);
+        return false; 
+    }
+
+    if ((desplazamiento_segmento + tamanio_a_escribir) > segmento->tamanio) {
+        log_error(logger, "SEG_FAULT en escritura. Dirección Lógica: %u", direccion_logica);
+        enviar_contexto_ejecucion(pid_en_ejecucion);
+        devolver_pid(pid_en_ejecucion, SEG_FAULT);
+        return false;
+    }
+
+    uint32_t direccion_fisica_global = segmento->base_fisica + desplazamiento_segmento;
+    uint32_t bytes_restantes = tamanio_a_escribir;
+    uint32_t bytes_procesados = 0;
+
+    while (bytes_restantes > 0) {
+        t_memory_stick *memory_stick = buscar_memory_stick(direccion_fisica_global);
+        
+        if (memory_stick == NULL) {
+            log_error(logger, "Dirección Física %u fuera de rango de Memory Sticks", direccion_fisica_global);
+            return false;
+        }
+
+        uint32_t direccion_fisica_local = direccion_fisica_global - memory_stick->base_fisica_global;
+        uint32_t bytes_disponibles_en_ms = memory_stick->tamanio - direccion_fisica_local;
+        
+        uint32_t bytes_a_escribir;
+        if (bytes_restantes < bytes_disponibles_en_ms) {
+            bytes_a_escribir = bytes_restantes;
+        } else {
+            bytes_a_escribir = bytes_disponibles_en_ms;
+        }
+
+        int socket_ms = obtener_socket_memory_stick(memory_stick);
+        if (socket_ms == -1) return false;
+
+        void* fragmento_a_escribir = (uint8_t*)contenido_a_escribir + bytes_procesados;
+
+        bool escritura_exitosa = pedir_escritura_memory_stick(socket_ms, direccion_fisica_local, bytes_a_escribir, fragmento_a_escribir);
+        
+        if (!escritura_exitosa) return false;
+
+        log_info(logger, "PID: %d - Acción: ESCRIBIR - Dirección Física: %u Valor: %u", 
+                 pid_en_ejecucion, direccion_fisica_global, bytes_a_escribir);
+
+        bytes_restantes -= bytes_a_escribir;
+        direccion_fisica_global += bytes_a_escribir;
+        bytes_procesados += bytes_a_escribir;
+    }
+    
+    return true;
 }
 
 bool ejecutar_instruccion_mov_in(char *registro_datos)
 {
     uint32_t direccion_logica = leer_registro("SI");
     uint32_t tamanio = obtener_tamanio_registro(registro_datos);
-    uint32_t valor_leido = 0;
+    uint32_t contenido_leido = 0;
 
-    if (mmu_leer_memoria(direccion_logica, tamanio, &valor_leido)) {
-        escribir_registro(registro_datos, valor_leido);
-        log_debug(logger, "MOV_IN ejecutado correctamente");
+    if (mmu_leer_memoria(direccion_logica, tamanio, &contenido_leido)) {
+        escribir_registro(registro_datos, contenido_leido);
         return true;
     }
 
@@ -539,10 +595,9 @@ bool ejecutar_instruccion_mov_out(char *registro_datos)
 {
     uint32_t direccion_logica = leer_registro("DI");
     uint32_t tamanio = obtener_tamanio_registro(registro_datos);
-    uint32_t valor_a_escribir = leer_registro(registro_datos);
+    uint32_t contenido_a_escribir = leer_registro(registro_datos);
 
-    if (mmu_escribir_memoria(direccion_logica, tamanio, &valor_a_escribir)) {
-        log_debug(logger, "MOV_OUT ejecutado correctamente");
+    if (mmu_escribir_memoria(direccion_logica, tamanio, &contenido_a_escribir)) {
         return true;
     }
 
@@ -555,20 +610,19 @@ bool ejecutar_instruccion_copy_mem(char *registro_tamanio)
     uint32_t direccion_logica_destino = leer_registro("DI");
     uint32_t tamanio_a_copiar = leer_registro(registro_tamanio);
 
-    void *datos_temporales = malloc(tamanio_a_copiar);
+    void *contenido_a_copiar = malloc(tamanio_a_copiar);
 
-    if (!mmu_leer_memoria(direccion_logica_origen, tamanio_a_copiar, datos_temporales)) {
-        free(datos_temporales);
+    if (!mmu_leer_memoria(direccion_logica_origen, tamanio_a_copiar, contenido_a_copiar)) {
+        free(contenido_a_copiar);
         return false;
     }
 
-    if (!mmu_escribir_memoria(direccion_logica_destino, tamanio_a_copiar, datos_temporales)) {
-        free(datos_temporales);
+    if (!mmu_escribir_memoria(direccion_logica_destino, tamanio_a_copiar, contenido_a_copiar)) {
+        free(contenido_a_copiar);
         return false;
     }
 
-    free(datos_temporales);
-    log_debug(logger, "COPY_MEM ejecutado correctamente");
+    free(contenido_a_copiar);
     return true;
 }
 

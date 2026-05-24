@@ -413,7 +413,7 @@ void responder_escritura_memoria(int conexion)
 
 	bool pudo_escribir = escribir_contenido(direccion_fisica, tamanio, datos);
 
-	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_ESCRITURA_MEMORIA);
+	t_paquete *nuevo_paquete = crear_paquete(CONFIRMACION_ESCRITURA);
 	agregar_a_paquete(nuevo_paquete, &pudo_escribir, sizeof(bool));
 	enviar_paquete(nuevo_paquete, conexion);
 
