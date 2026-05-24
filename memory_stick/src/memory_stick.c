@@ -8,15 +8,10 @@ int main(int argc, char *argv[])
 
 	error_argumentos(argc, 2);
 
-	t_config *config;
 	char *puerto;
 	char *ip;
 	char *archivo_config = argv[1];
-	lista_sockets = list_create();
 	tamanio_memoria = atoi(argv[2]);
-
-	espacio_memoria_real = malloc(tamanio_memoria);
-    memset(espacio_memoria_real, 0, tamanio_memoria);
 
 	config = procesar_config(archivo_config);
 	t_log_level log_level = procesar_log_level(config);
@@ -28,21 +23,26 @@ int main(int argc, char *argv[])
 
 	memory_delay = config_get_int_value(config, "MEMORY_DELAY");
 
+	espacio_memoria_real = malloc(tamanio_memoria);
+    memset(espacio_memoria_real, 0, tamanio_memoria);
+
 	pthread_mutex_init(&mutex_memoria, NULL);
+	lista_sockets = list_create();
 
 	int server_fd = iniciar_servidor(puerto);
 	
-    int conexion_kernel_memory = conectar_con_modulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config);
+    conexion_kernel_memory = conectar_con_modulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config);
 	log_info(logger, "## Conectado a Kernel Memory");
 	
-	handshake(tamanio_memoria, conexion_kernel_memory, ip, puerto);
+	handshake(ip, puerto);
 
 	pthread_t hilo_kernel_memory;
-    pthread_create(&hilo_kernel_memory, NULL, atender_cpu_y_km, (void *)(intptr_t)conexion_kernel_memory);
+    pthread_create(&hilo_kernel_memory, NULL, atender_peticiones, (void *)(intptr_t)conexion_kernel_memory);
     pthread_detach(hilo_kernel_memory);
     // liberar_conexion(conexion_kernel_memory);
 
 	esperar_conexiones(server_fd);
+
 	pthread_mutex_destroy(&mutex_memoria);
     log_destroy(logger);
     config_destroy(config);
@@ -111,14 +111,14 @@ void procesar_escritura(int conexion)
     pthread_mutex_unlock(&mutex_memoria);
 	log_info(logger, "## Escritura de %u bytes", tamanio_a_escribir);
 
-    t_paquete* respuesta = crear_paquete(RESPUESTA_ESCRITURA_MEMORIA);
+    t_paquete* respuesta = crear_paquete(CONFIRMACION_ESCRITURA);
     enviar_paquete(respuesta, conexion);
     eliminar_paquete(respuesta);
 
     list_destroy_and_destroy_elements(paquete_escritura, free);
 }
 
-void *atender_cpu_y_km(void* arg)
+void *atender_peticiones(void* arg)
 {
 	int socket_cliente = (int)(intptr_t)arg;
 	
@@ -176,20 +176,20 @@ void esperar_conexiones(int server_fd)
 			log_info(logger, "## CPU %d Conectada", id);
 
 			list_destroy_and_destroy_elements(datos_cpu, free);
-			pthread_create(&hilo_cpu, NULL, atender_cpu_y_km, (void *)(intptr_t)socket_cliente);
+			pthread_create(&hilo_cpu, NULL, atender_peticiones, (void *)(intptr_t)socket_cliente);
 			pthread_detach(hilo_cpu);
 			break;
 		default:
-			log_error(logger, "No recibi un handshake");
+			log_error(logger, "No recibi un handshake de CPU. Operación recibida: %d", cod_op);
 			return;
 		}
 	}
 }
 
-void handshake(int tamanio, int conexion, char *ip, char *puerto) 
+void handshake(char *ip, char *puerto) 
 {
 	t_paquete *paquete = crear_paquete(HANDSHAKE_MEMORY_STICK);
-    agregar_a_paquete(paquete, &tamanio, sizeof(int));
+    agregar_a_paquete(paquete, &tamanio_memoria, sizeof(int));
 
 	int tamanio_ip = strlen(ip) + 1;
 	agregar_a_paquete(paquete, &tamanio_ip, sizeof(int));
@@ -199,6 +199,6 @@ void handshake(int tamanio, int conexion, char *ip, char *puerto)
 	agregar_a_paquete(paquete, &tamanio_puerto, sizeof(int));
 	agregar_a_paquete(paquete, puerto, tamanio_puerto);
 
-    enviar_paquete(paquete, conexion);
+    enviar_paquete(paquete, conexion_kernel_memory);
     eliminar_paquete(paquete);
 }

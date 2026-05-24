@@ -447,6 +447,60 @@ char *obtener_instruccion(int pid, uint32_t pc)
 	return instruccion;
 }
 
+void responder_lectura_memoria(int conexion)
+{
+	t_list *paquete = recibir_paquete(conexion);
+	int *puntero_direccion_fisica = list_get(paquete, 0);
+	int direccion_fisica = *puntero_direccion_fisica;
+	int *puntero_tamanio = list_get(paquete, 1);
+	int tamanio = *puntero_tamanio;
+
+	char *contenido = leer_contenido(direccion_fisica, tamanio);
+
+	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_LECTURA_MEMORIA);
+	agregar_a_paquete(nuevo_paquete, contenido, tamanio);
+	enviar_paquete(nuevo_paquete, conexion);
+
+	list_destroy_and_destroy_elements(paquete, free);
+	eliminar_paquete(nuevo_paquete);
+	free(contenido);
+}
+
+char *leer_contenido(int direccion_fisica, int tamanio)
+{
+	// obtener ms y pedir el contenido
+	char *contenido = malloc(tamanio);
+	memset(contenido, 'A', tamanio);
+	return contenido;
+}
+
+void responder_escritura_memoria(int conexion)
+{
+	t_list *paquete = recibir_paquete(conexion);
+	int *puntero_direccion_fisica = list_get(paquete, 0);
+	int direccion_fisica = *puntero_direccion_fisica;
+	int *puntero_tamanio = list_get(paquete, 1);
+	int tamanio = *puntero_tamanio;
+	char *datos = list_get(paquete, 2);
+
+	bool pudo_escribir = escribir_contenido(direccion_fisica, tamanio, datos);
+
+	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_ESCRITURA_MEMORIA);
+	agregar_a_paquete(nuevo_paquete, &pudo_escribir, sizeof(bool));
+	enviar_paquete(nuevo_paquete, conexion);
+
+	eliminar_paquete(nuevo_paquete);
+	list_destroy_and_destroy_elements(paquete, free);
+}
+
+bool escribir_contenido(int direccion_fisica, int tamanio, char *datos)
+{
+	// verificar si es posible
+	// si es podible, enviar mensaje a ms para q escriba y retornar true
+	// sino, retornar false
+	return true;
+}
+
 /*---------------------------------------------------MEMORY STICK-------------------------------------------------------------*/
 
 void *atender_memory_stick(void *conexion)
