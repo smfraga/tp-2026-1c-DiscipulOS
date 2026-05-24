@@ -394,7 +394,7 @@ void *pedir_lectura_memory_stick(int socket_ms, uint32_t direccion_fisica, uint3
 	eliminar_paquete(paquete);
 
 	int cod_op = recibir_operacion(socket_ms);
-	if (cod_op == RESPUESTA_LECTURA_MEMORIA) {
+	if (cod_op == CONFIRMACION_LECTURA) {
 		t_list *paquete_recibido = recibir_paquete(socket_ms);
 		char *contenido = malloc(tamanio);
 		memcpy(contenido, list_get(paquete_recibido, 0), tamanio);
