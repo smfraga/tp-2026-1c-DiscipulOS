@@ -80,7 +80,7 @@ void procesar_lectura(int conexion)
     pthread_mutex_unlock(&mutex_memoria);
 	log_info(logger, "## Lectura de %u bytes", tamanio_a_leer);
 
-    t_paquete* respuesta = crear_paquete(RESPUESTA_LECTURA_MEMORIA);
+    t_paquete* respuesta = crear_paquete(CONFIRMACION_LECTURA);
     agregar_a_paquete(respuesta, contenido_leido, tamanio_a_leer);
     enviar_paquete(respuesta, conexion);
     eliminar_paquete(respuesta);
