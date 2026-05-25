@@ -2,28 +2,23 @@
 
 typedef struct
 {
-	t_list *segmentos;
-	t_registros registros;
-} t_contexto_ejecucion;
-
-typedef struct
-{
 	int pid;
 	t_contexto_ejecucion contexto;
 	t_list *instrucciones;
+	bool esta_en_swap;
 } t_proceso;
 
 typedef struct
 {
-	int conexion;
-	int id;
-} conexion_cpu;
+	int direccion_fisica;
+	int tamanio;
+} t_memory_stick;
 
 typedef struct
 {
-	int conexion;
-	char *direccion_fisica;
-} conexion_ms;
+	int base;
+	int tamanio;
+} t_hueco;
 
 // Generales
 
@@ -43,6 +38,7 @@ void responder_lectura_memoria();
 char *leer_contenido(int direccion_fisica, int tamanio);
 void responder_escritura_memoria();
 bool escribir_contenido(int direccion_fisica, int tamanio, char *datos);
+void crear_segmento(int base, int id, int limite)
 
 // CPU
 
@@ -59,6 +55,7 @@ char *obtener_instruccion(int pid, uint32_t pc);
 
 void *atender_memory_stick(void *conexion);
 void recibir_operaciones_ms(int conexion);
+int obtener_direccion_fisica();
 
 // Swap
 
