@@ -6,12 +6,13 @@ int conexion_ks;
 int conexion_swap;
 t_list *lista_procesos;
 char *scripts_basepath;
+char *allocation_strategy;
 t_config *config;
 pthread_mutex_t mutex_lista_procesos;
 t_list *lista_memory_sticks;
 pthread_mutex_t mutex_memoria_fisica;
-t_list *tabla_segmentos;
 t_list *lista_huecos;
+t_list *tabla_segmentos;
 
 /*---------------------------------------------------MAIN-------------------------------------------------------------*/
 
@@ -27,8 +28,8 @@ int main(int argc, char *argv[])
 	char *archivo_config = argv[1];
 	lista_memory_sticks = list_create();
 	lista_procesos = list_create();
-	tabla_segmentos = list_create();
 	lista_huecos = list_create();
+	tabla_segmentos = list_create();
 	config = procesar_config(archivo_config);
 	t_log_level log_level = procesar_log_level(config);
 
@@ -36,6 +37,7 @@ int main(int argc, char *argv[])
 
 	puerto = procesar_puerto(config);
 	scripts_basepath = config_get_string_value(config, "SCRIPTS_BASEPATH");
+	allocation_strategy = config_get_string_value(config, "ALLOCATION_STRATEGY");
 
 	int server_fd = iniciar_servidor(puerto);
 
@@ -46,8 +48,8 @@ int main(int argc, char *argv[])
 
 	list_destroy_and_destroy_elements(lista_memory_sticks, free);
 	list_destroy_and_destroy_elements(lista_procesos, free);
-	list_destroy_and_destroy_elements(tabla_segmentos free);
-	list_destroy_and_destroy_elements(lista_huecos free);
+	list_destroy_and_destroy_elements(lista_huecos, free);
+	list_destroy_and_destroy_elements(tabla_segmentos, free);
 
 	pthread_mutex_destroy(&mutex_lista_procesos);
 	pthread_mutex_destroy(&mutex_memoria_fisica);
@@ -142,6 +144,14 @@ void recibir_operaciones_ks()
 
 		case SOLICITUD_MEM_ALLOC:
 			responder_mem_alloc();
+			break;
+
+		case SUSPENDER_PROCESO:
+			suspender_proceso();
+			break;
+
+		case DES_SUSPENDER_PROCESO:
+			des_suspender_proceso();
 			break;
 
 		default:
@@ -246,7 +256,8 @@ void responder_espacio_memoria()
 
 int obtener_espacio_memoria(int espacio_memoria)
 {
-	return INT_MAX; // Mock
+	// TODO: Implementar
+	return INT_MAX;
 }
 
 void responder_lectura_memoria()
@@ -311,9 +322,17 @@ void responder_mem_alloc()
 	int *puntero_tamanio = list_get(paquete, 2);
 	int tamanio = *puntero_tamanio;
 
-	int base = obtener_hueco_libre(tamanio);
+	t_proceso *proceso = buscar_proceso(pid);
+	t_list *tabla_segmentos_proceso = proceso->contexto.segmentos;
 
-	crear_segmento(base, id, tamanio);
+	if (existe_segmento(tabla_segmentos_proceso, pid, id))
+	{
+		agrandar_segmento_existente(tabla_segmentos_proceso, id, tamanio);
+	}
+	else
+	{
+		crear_segmento_nuevo(tabla_segmentos_proceso, id, tamanio);
+	}
 
 	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_MEM_ALLOC);
 	// TODO: implementar que mensaje mandarle al KS
@@ -323,26 +342,211 @@ void responder_mem_alloc()
 	list_destroy_and_destroy_elements(paquete, free);
 }
 
-int obtener_hueco_libre(int tamanio)
+bool existe_segmento(t_list *tabla_segmentos_proceso, int pid, int id_buscado)
 {
-	t_list *huecos_suficientes = list_create(); // TODO: filtrar la lista de huecos segun el tamanio
-	if (list_is_empty(huecos_suficientes)) {
+	for (int i = 0; i < list_size(tabla_segmentos_proceso); i++)
+	{
+		t_segmento *seg = list_get(tabla_segmentos_proceso, i);
+		if (seg->id == id_buscado)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+void crear_segmento_nuevo(t_list *tabla_segmentos_proceso, int id, int tamanio)
+{
+	t_hueco *hueco_libre = obtener_hueco_libre(tamanio);
+	eliminar_hueco(hueco_libre->base, hueco_libre->tamanio);
+	crear_segmento(tabla_segmentos_proceso, hueco_libre->base, id, tamanio);
+}
+
+void agrandar_segmento_existente(t_list *tabla_segmentos_proceso, int id, int tamanio)
+{
+	// TODO: Implementar
+}
+
+t_hueco *obtener_hueco_libre(int tamanio)
+{
+	pthread_mutex_lock(&mutex_memoria_fisica);
+	bool hueco_es_suficiente(void *elemento)
+	{
+		t_hueco *hueco = (t_hueco *)elemento;
+		return hueco->tamanio >= tamanio;
+	}
+
+	if (!list_any_satisfy(lista_huecos, hueco_es_suficiente))
+	{
 		compactar();
 	}
-	t_hueco *hueco_elegido = implementar_algoritmo_seleccion_hueco(huecos_suficientes);
-	return hueco_elegido->base;
+	t_hueco *hueco_elegido = implementar_algoritmo_seleccion_hueco(tamanio);
+	pthread_mutex_unlock(&mutex_memoria_fisica);
+	return hueco_elegido;
 }
 
-void compactar() {
-	// TODO: implementar
+void compactar()
+{
+	log_debug(logger, "## Compactación: Se ha iniciado el proceso");
+
+	// Ordenar segmentos por base actual para no pisar datos
+	list_sort(tabla_segmentos, comparar_por_base);
+
+	int proxima_base_libre = 0;
+
+	for (int i = 0; i < list_size(tabla_segmentos); i++)
+	{
+		t_segmento *seg = list_get(tabla_segmentos, i);
+
+		if (seg->base != proxima_base_libre)
+		{
+			// Mueve el segmenyo en la memoria fisica
+			mover_datos_fisicos(seg->base, proxima_base_libre, seg->limite);
+
+			// Actualizar la estructura
+			seg->base = proxima_base_libre;
+		}
+
+		proxima_base_libre += seg->limite;
+	}
+
+	list_clean_and_destroy_elements(lista_huecos, free);
+
+	// Crear el único hueco restante al final
+	int tamanio_total_memoria = obtener_tamanio_total_ms();
+	int tamanio_hueco_final = tamanio_total_memoria - proxima_base_libre;
+
+	if (tamanio_hueco_final > 0)
+	{
+		t_hueco *nuevo_hueco = malloc(sizeof(t_hueco));
+		nuevo_hueco->base = proxima_base_libre;
+		nuevo_hueco->tamanio = tamanio_hueco_final;
+		list_add(lista_huecos, nuevo_hueco);
+	}
+
+	log_debug(logger, "## Compactación: Finalizada. Espacio libre contiguo: %d", tamanio_hueco_final);
 }
 
-t_hueco *implementar_algoritmo_seleccion_hueco(t_list *huecos) {
-	// TODO: implementar
-	return list_create();
+bool comparar_por_base(void *a, void *b)
+{
+	t_segmento *segmento_a = (t_segmento *)a;
+	t_segmento *segmento_b = (t_segmento *)b;
+
+	return segmento_a->base <= segmento_b->base;
 }
 
-void crear_segmento(int base, int id, int limite)
+void mover_datos_fisicos(int base_vieja, int base_nueva, int tamanio)
+{
+	// Traemos los datos desde el/los MS a un buffer temporal en KM
+	void *buffer_temporal = leer_contenido(base_vieja, tamanio);
+
+	// Mandamos ese buffer a la nueva posición física
+	bool resultado = escribir_contenido(base_nueva, tamanio, buffer_temporal);
+
+	if (resultado)
+	{
+		log_debug(logger, "Movimiento físico exitoso: [%d] -> [%d] (%d bytes)",
+				  base_vieja, base_nueva, tamanio);
+	}
+	else
+	{
+		log_error(logger, "Fallo al mover datos físicos en compactación.");
+	}
+
+	free(buffer_temporal);
+}
+
+t_hueco *implementar_algoritmo_seleccion_hueco(int tamanio)
+{
+	t_hueco *hueco_elegido = NULL;
+
+	if (strcmp(allocation_strategy, "BEST") == 0)
+	{
+		hueco_elegido = best_fit(tamanio);
+	}
+	else if (strcmp(allocation_strategy, "WORST") == 0)
+	{
+		hueco_elegido = worst_fit(tamanio);
+	}
+	else
+	{
+		log_error(logger, "Estrategia de asignación desconocida: %s", allocation_strategy);
+	}
+
+	return hueco_elegido;
+}
+
+t_hueco *best_fit(int tamanio_buscado)
+{
+	t_hueco *mejor_hueco = NULL;
+
+	for (int i = 0; i < list_size(lista_huecos); i++)
+	{
+		t_hueco *actual = list_get(lista_huecos, i);
+
+		if (actual->tamanio >= tamanio_buscado)
+		{
+			if (mejor_hueco == NULL || actual->tamanio < mejor_hueco->tamanio)
+			{
+				mejor_hueco = actual;
+			}
+		}
+	}
+	return mejor_hueco;
+}
+
+t_hueco *worst_fit(int tamanio_buscado)
+{
+	t_hueco *peor_hueco = NULL;
+
+	for (int i = 0; i < list_size(lista_huecos); i++)
+	{
+		t_hueco *actual = list_get(lista_huecos, i);
+
+		if (actual->tamanio >= tamanio_buscado)
+		{
+			if (peor_hueco == NULL || actual->tamanio > peor_hueco->tamanio)
+			{
+				peor_hueco = actual;
+			}
+		}
+	}
+	return peor_hueco;
+}
+
+void eliminar_hueco(int base, int tamanio_segmento)
+{
+	pthread_mutex_lock(&mutex_memoria_fisica);
+
+	for (int i = 0; i < list_size(lista_huecos); i++)
+	{
+		t_hueco *h = list_get(lista_huecos, i);
+
+		// Buscamos el hueco que coincida con la base donde estamos asignando
+		if (h->base == base)
+		{
+			if (h->tamanio == tamanio_segmento)
+			{
+				// El segmento ocupa la totalidad del hueco
+				list_remove_and_destroy_element(lista_huecos, i, free);
+				log_debug(logger, "Hueco en base %d eliminado por ocupación total", base);
+			}
+			else
+			{
+				// El segmento ocupa solo una parte del hueco
+				h->base += tamanio_segmento;
+				h->tamanio -= tamanio_segmento;
+				log_debug(logger, "Hueco en base %d actualizado. Nueva base: %d, Nuevo tamaño: %d",
+						  base, h->base, h->tamanio);
+			}
+			break;
+		}
+	}
+
+	pthread_mutex_unlock(&mutex_memoria_fisica);
+}
+
+void crear_segmento(t_list *tabla_segmentos_proceso, int base, int id, int limite)
 {
 	t_segmento *nuevo_segmento = malloc(sizeof(t_segmento));
 	nuevo_segmento->base = base;
@@ -350,7 +554,19 @@ void crear_segmento(int base, int id, int limite)
 	nuevo_segmento->limite = limite;
 	nuevo_segmento->esta_en_swap = false;
 
+	pthread_mutex_lock(&mutex_memoria_fisica);
+	list_add(tabla_segmentos_proceso, nuevo_segmento);
 	list_add(tabla_segmentos, nuevo_segmento);
+	pthread_mutex_unlock(&mutex_memoria_fisica);
+}
+
+void suspender_proceso()
+{
+	// TODO: Implementar
+}
+void des_suspender_proceso()
+{
+	// TODO: Implementar
 }
 
 /*---------------------------------------------------CPU-------------------------------------------------------------*/
@@ -523,7 +739,7 @@ void *atender_memory_stick(void *conexion)
 
 	pthread_mutex_lock(&mutex_memoria_fisica);
 
-	ms->direccion_fisica = obtener_direccion_fisica;
+	ms->direccion_fisica = obtener_direccion_fisica();
 
 	actualizar_hueco(ms->direccion_fisica, tamanio);
 
@@ -594,6 +810,23 @@ void recibir_operaciones_ms(int conexion)
 			return;
 		}
 	}
+}
+
+int obtener_tamanio_total_ms()
+{
+	int total = 0;
+
+	pthread_mutex_lock(&mutex_memoria_fisica);
+
+	for (int i = 0; i < list_size(lista_memory_sticks); i++)
+	{
+		t_memory_stick *ms = list_get(lista_memory_sticks, i);
+		total += ms->tamanio;
+	}
+
+	pthread_mutex_unlock(&mutex_memoria_fisica);
+
+	return total;
 }
 
 /*---------------------------------------------------SWAP-------------------------------------------------------------*/
