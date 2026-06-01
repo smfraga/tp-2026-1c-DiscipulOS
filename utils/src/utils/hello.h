@@ -47,11 +47,12 @@ typedef enum
     SYSCALL,
     SEG_FAULT,
 
-    // MEMORY STICK - CPU - KERNEL MEMORY
+    // MEMORY STICK - CPU - KERNEL MEMORY - KERNEL SCHEDULER
     SOLICITUD_LECTURA_MEMORIA,
     CONFIRMACION_LECTURA,
     SOLICITUD_ESCRITURA_MEMORIA,
     CONFIRMACION_ESCRITURA,
+    RESPUESTA_LECTURA_MEMORIA,
 
     // KERNEL MEMORY Y CPU
     TAM_MAX_SEGMENTO,
@@ -72,8 +73,10 @@ typedef enum
     RESPUESTA_CREAR_PROCESO,
     CONSULTA_ESPACIO_MEMORIA,
     RESPUESTA_ESPACIO_MEMORIA,
-    SUSPENDER_PROCESO
-
+    SUSPENDER_PROCESO,
+    DES_SUSPENDER_PROCESO,
+    SOLICITUD_MEM_ALLOC,
+    RESPUESTA_MEM_ALLOC,
 
 } op_code;
 
@@ -144,6 +147,21 @@ typedef enum
     T_SLEEP,
     INVALID_IO
 } t_tipo_io;
+
+typedef struct
+{
+	t_list *segmentos;
+	t_registros registros;
+} t_contexto_ejecucion;
+
+typedef struct 
+{
+    int id;
+    int base;
+    int limite;
+    bool esta_en_swap;
+} t_segmento;
+
 
 /*-------------------------------- SERVIDOR ---------------------------------*/
 int iniciar_servidor(char *puerto);

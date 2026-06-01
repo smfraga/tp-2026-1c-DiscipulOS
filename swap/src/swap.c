@@ -2,16 +2,16 @@
 
 #include "swap.h"
 
+int main(int argc, char *argv[])
+{
 
-int main(int argc, char *argv[]) {
-    
     error_argumentos(argc, 1);
 
     t_config *config;
     char *archivo_config = argv[1];
 
-	config = procesar_config(archivo_config);
-	t_log_level log_level = procesar_log_level(config);
+    config = procesar_config(archivo_config);
+    t_log_level log_level = procesar_log_level(config);
 
     swap_path = config_get_string_value(config, "SWAP_FILE_PATH");
     tamanio_bloque = config_get_int_value(config, "BLOCK_SIZE");
@@ -19,11 +19,13 @@ int main(int argc, char *argv[]) {
 
     logger = iniciar_logger("swap.log", "SWAP", log_level);
 
-    FILE *file_swap = fopen(swap_path, "r+b");  // Primero intentamos abrir para lectura/escritura ("r+b") sin borrarlo 
-        if (file_swap == NULL) {
-        file_swap = fopen(swap_path, "w+b"); // Si no existía, lo creamos forzosamente con ("w+b")
+    FILE *file_swap = fopen(swap_path, "r+b"); // Primero intentamos abrir para lectura/escritura ("r+b") sin borrarlo
+    if (file_swap == NULL)
+    {
+        log_error(logger, "No se pudo crear el archivo SWAP en: %s", swap_path);
+        abort();
     }
-    ftruncate(fileno(file_swap), tamanio_total); 
+    ftruncate(fileno(file_swap), tamanio_total);
     // el archivo se crea con 0 bytes, entonces con esto se agranda el tamanio del archivo en 'tamanio_total'
     // ftruncate necesita el int (File Descriptor), usamos fileno() para extraerlo del FILE*
 
@@ -88,8 +90,8 @@ void escribir_bloque(int conexion)
         list_destroy_and_destroy_elements(paquete, free);
         return;
     }
-    
-    off_t offset = (off_t)(*num_bloque)* tamanio_bloque; // Calcula el offset, es decir, la posicion del archivo donde inicia la escritura
+
+    off_t offset = (off_t)(*num_bloque) * tamanio_bloque; // Calcula el offset, es decir, la posicion del archivo donde inicia la escritura
 
     fseek(file, offset, SEEK_SET); // fseek mueve el cursor hasta el offset deseado
 
@@ -119,19 +121,18 @@ void leer_bloque(int conexion)
     log_info(logger, "## Lectura del bloque: %d", *num_bloque);
 
     FILE *file = fopen(swap_path, "rb"); // "rb" = Read Binary (solo lectura)
-    if (file == NULL)
+    if (file_swap == NULL)
     {
-        log_error(logger, "No se pudo abrir el archivo de swap: %s", swap_path);
-        list_destroy_and_destroy_elements(paquete, free);
-        return;
+        log_error(logger, "No se pudo crear el archivo SWAP en: %s", swap_path);
+        abort();
     }
-    
+
     off_t offset = (off_t)(*num_bloque) * tamanio_bloque;
 
     fseek(file, offset, SEEK_SET); // fseek mueve el cursor hasta el offset deseado
-    
+
     void *contenido_leido = malloc(tamanio_bloque);
-    
+
     size_t leidos = fread(contenido_leido, 1, tamanio_bloque, file);
     if (leidos != tamanio_bloque)
     {
