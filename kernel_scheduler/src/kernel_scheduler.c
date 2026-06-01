@@ -290,7 +290,6 @@ void esperar_conexiones(int server_fd, int server_interrupciones_fd)
 		int cod_op = recibir_operacion(*conexion);
 
 		pthread_t hilo;
-		pthread_t hilo_int;
 
 		switch (cod_op)
 		{
@@ -357,7 +356,6 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 	{
 		int cod_op = recibir_operacion(conexion);
 		t_list *paquete;
-		t_proceso *proceso;
 
 		switch (cod_op)
 		{
@@ -744,6 +742,9 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		list_destroy_and_destroy_elements(paquete, free);
 		break;
 	}
+	default:
+		log_warning(logger, "El Kernel recibió la instrucción %d que no es una Syscall. Ignorando.", syscall);
+		break;
 	}
 }
 
@@ -762,7 +763,6 @@ void *escuchar_kernel_memory(void *arg)
 	{
 		int cod_op = recibir_operacion(conexion_kernel_memory);
 		t_list *paquete;
-		int *pid;
 
 		switch (cod_op)
 		{
@@ -1114,9 +1114,9 @@ void mandar_o_encolar_io(t_peticion_io *nueva_peticion)
 	{
 		conexion_io *io = list_get(lista_conexiones_io, i);
 		// Hacemos el match entre el op_code de la petición y el tipo de IO
-		if ((nueva_peticion->operacion == SLEEP && io->tipo == T_SLEEP) ||
-			(nueva_peticion->operacion == STDIN && io->tipo == T_STDIN) ||
-			(nueva_peticion->operacion == STDOUT && io->tipo == T_STDOUT))
+		if (((int)nueva_peticion->operacion == SLEEP && io->tipo == T_SLEEP) ||
+			((int)nueva_peticion->operacion == STDIN && io->tipo == T_STDIN) ||
+			((int)nueva_peticion->operacion == STDOUT && io->tipo == T_STDOUT))
 		{
 			io_destino = io;
 			break;
@@ -1147,11 +1147,11 @@ void mandar_o_encolar_io(t_peticion_io *nueva_peticion)
 		t_paquete *paquete_io = crear_paquete(nueva_peticion->operacion);
 		agregar_a_paquete(paquete_io, &(nueva_peticion->proceso->pid), sizeof(int));
 
-		if (nueva_peticion->operacion == SLEEP)
+		if ((int)nueva_peticion->operacion == SLEEP)
 		{
 			agregar_a_paquete(paquete_io, &(nueva_peticion->tiempo_sleep), sizeof(int));
 		}
-		else if (nueva_peticion->operacion == STDIN)
+		else if ((int)nueva_peticion->operacion == STDIN)
 		{
 			agregar_a_paquete(paquete_io, &(nueva_peticion->tamanio), sizeof(int));
 		}
@@ -1182,11 +1182,11 @@ void despachar_siguiente_peticion_io(conexion_io *io)
 		t_paquete *paquete_io = crear_paquete(siguiente->operacion);
 		agregar_a_paquete(paquete_io, &(siguiente->proceso->pid), sizeof(int));
 
-		if (siguiente->operacion == SLEEP)
+		if ((int)siguiente->operacion == SLEEP)
 		{
 			agregar_a_paquete(paquete_io, &(siguiente->tiempo_sleep), sizeof(int));
 		}
-		else if (siguiente->operacion == STDIN)
+		else if ((int)siguiente->operacion == STDIN)
 		{
 			agregar_a_paquete(paquete_io, &(siguiente->tamanio), sizeof(int));
 		}
