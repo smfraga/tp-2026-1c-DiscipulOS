@@ -146,12 +146,20 @@ void recibir_operaciones_ks()
 			responder_mem_alloc();
 			break;
 
+		case SOLICITUD_MEM_FREE:
+			responder_mem_free();
+			break;
+
 		case SUSPENDER_PROCESO:
 			suspender_proceso();
 			break;
 
 		case DES_SUSPENDER_PROCESO:
 			des_suspender_proceso();
+			break;
+
+		case FINALIZAR_PROCESO:
+			finalizar_proceso();
 			break;
 
 		default:
@@ -262,6 +270,8 @@ int obtener_espacio_memoria(int espacio_memoria)
 
 void responder_lectura_memoria()
 {
+	// TODO: Esta mal implementado
+
 	t_list *paquete = recibir_paquete(conexion_ks);
 	int *puntero_direccion_fisica = list_get(paquete, 0);
 	int direccion_fisica = *puntero_direccion_fisica;
@@ -281,7 +291,8 @@ void responder_lectura_memoria()
 
 char *leer_contenido(int direccion_fisica, int tamanio)
 {
-	// TODO: implementar (aca le mandamos la operacion leer al ms)
+	// TODO: Va a recibir como parámetros una dirección lógica y el tamaño a leer, por lo que deberá realizar la 
+	// traducción de la dirección lógica a física para llevar a cabo la operación. Puede ser 1 o varios MS.
 	char *contenido = malloc(tamanio);
 	memset(contenido, 'A', tamanio);
 	return contenido;
@@ -289,6 +300,8 @@ char *leer_contenido(int direccion_fisica, int tamanio)
 
 void responder_escritura_memoria()
 {
+	// TODO: Esta mal implementado
+
 	t_list *paquete = recibir_paquete(conexion_ks);
 	int *puntero_direccion_fisica = list_get(paquete, 0);
 	int direccion_fisica = *puntero_direccion_fisica;
@@ -308,7 +321,8 @@ void responder_escritura_memoria()
 
 bool escribir_contenido(int direccion_fisica, int tamanio, char *datos)
 {
-	// TODO: implementar (aca le mandamos la operacion de escribir al ms)
+	// TODO: Va a recibir como parámetros una dirección lógica y una cantidad de bytes a escribir, por lo que deberá 
+	// realizar la traducción de la dirección lógica a física para llevar a cabo la operación. Puede ser 1 o varios MS.
 	return true;
 }
 
@@ -332,13 +346,11 @@ void responder_mem_alloc()
 	else
 	{
 		crear_segmento_nuevo(tabla_segmentos_proceso, id, tamanio);
+		log_info(logger, "## PID: %d - Segmento Creado %d - Tamaño: %d", pid, id, tamanio);
 	}
 
-	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_MEM_ALLOC);
-	// TODO: implementar que mensaje mandarle al KS
-	enviar_paquete(nuevo_paquete, conexion_ks);
+	// TODO: Deberiamos responderle al KS?
 
-	eliminar_paquete(nuevo_paquete);
 	list_destroy_and_destroy_elements(paquete, free);
 }
 
@@ -364,7 +376,7 @@ void crear_segmento_nuevo(t_list *tabla_segmentos_proceso, int id, int tamanio)
 
 void agrandar_segmento_existente(t_list *tabla_segmentos_proceso, int id, int tamanio)
 {
-	// TODO: Implementar
+	// TODO: Debemos agrandar un segmento ya existente.
 }
 
 t_hueco *obtener_hueco_libre(int tamanio)
@@ -378,6 +390,9 @@ t_hueco *obtener_hueco_libre(int tamanio)
 
 	if (!list_any_satisfy(lista_huecos, hueco_es_suficiente))
 	{
+		// TODO: se le deberá notificar al Kernel Scheduler que es necesario realizar una compactación y que,
+		// para ello, debe desalojar todas las CPUs. Una vez recibida la confirmación por parte del Kernel de
+		// que se desalojaron las CPUs comenzará el proceso de compactación.
 		compactar();
 	}
 	t_hueco *hueco_elegido = implementar_algoritmo_seleccion_hueco(tamanio);
@@ -560,13 +575,31 @@ void crear_segmento(t_list *tabla_segmentos_proceso, int base, int id, int limit
 	pthread_mutex_unlock(&mutex_memoria_fisica);
 }
 
+void responder_mem_free()
+{
+	// TODO: Al momento de eliminar un segmento se recibirá como parámetro el PID y el ID del segmento a eliminar
+	// y se procederá simplemente a eliminar dicha entrada en la tabla de segmentos del proceso. Por último,
+	// se marcará ese espacio como libre en la memoria.
+}
+
 void suspender_proceso()
 {
-	// TODO: Implementar
+	// TODO: Al momento de suspender un Proceso se deberán mover todos sus segmentos de los Memory Sticks a bloques dentro del
+	// Módulo SWAP. Para ello se irán moviendo de a 1 segmento y se liberará la memoria una vez que el mismo se encuentra copiado.
+	// Es responsabilidad de cada grupo definir las estructuras necesarias para poder saber en qué bloques se encuentra cada segmento.
+	// Los bloques de SWAP se asignan por segmento, por lo que no puede existir un bloque que contenga información de 2 segmentos distintos.
 }
+
 void des_suspender_proceso()
 {
-	// TODO: Implementar
+	// TODO: Al momento de des-suspender un Proceso se deberán restaurar todos los segmentos que se encuentran almacenados en SWAP a la memoria principal.
+	// Para ello se deberá regenerar nuevamente la tabla de segmentos que se encuentra en el contexto de ejecución del Proceso.
+}
+
+void finalizar_proceso()
+{
+	// TODO: Esta operación se utiliza para finalizar un Proceso, por lo que solamente va a recibir un PID y a partir de este PID recibido se deberán liberar 
+	// todos los segmentos asociados al Proceso y todas las estructuras asociadas al mismo.
 }
 
 /*---------------------------------------------------CPU-------------------------------------------------------------*/
@@ -637,19 +670,31 @@ void responder_contexto_ejecucion(int conexion)
 
 	list_destroy_and_destroy_elements(paquete, free);
 
-	t_contexto_ejecucion contexto = obtener_contexto_ejecucion(pid);
+	t_proceso *proceso = buscar_proceso(pid);
+	if (proceso == NULL)
+	{
+		log_error(logger, "PID %d inexistente al solicitar contexto", pid);
+		return;
+	}
+
+	t_contexto_ejecucion *contexto = &(proceso->contexto);
 
 	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_CONTEXTO_EJECUCION);
-	agregar_a_paquete(nuevo_paquete, &(contexto), sizeof(t_contexto_ejecucion));
+
+	agregar_a_paquete(nuevo_paquete, &(contexto->registros), sizeof(t_registros));
+
+	int cant_segmentos = list_size(contexto->segmentos);
+	agregar_a_paquete(nuevo_paquete, &cant_segmentos, sizeof(int));
+	for (int i = 0; i < cant_segmentos; i++)
+	{
+		t_segmento *seg = list_get(contexto->segmentos, i);
+		agregar_a_paquete(nuevo_paquete, seg, sizeof(t_segmento));
+	}
+
+	agregar_a_paquete(nuevo_paquete, &(contexto->segmentos), sizeof(t_registros));
 	enviar_paquete(nuevo_paquete, conexion);
 
 	eliminar_paquete(nuevo_paquete);
-}
-
-t_contexto_ejecucion obtener_contexto_ejecucion(int pid)
-{
-	t_proceso *proceso = buscar_proceso(pid);
-	return proceso->contexto;
 }
 
 void actualizar_contexto_ejecucion(int conexion)
@@ -745,6 +790,8 @@ void *atender_memory_stick(void *conexion)
 
 	list_add(lista_memory_sticks, ms);
 
+	notificar_aumento_memoria(tamanio);
+
 	pthread_mutex_unlock(&mutex_memoria_fisica);
 
 	log_info(logger, "## Memory Stick de %d bytes Conectada", tamanio);
@@ -755,6 +802,12 @@ void *atender_memory_stick(void *conexion)
 	recibir_operaciones_ms(conex_ms);
 
 	return NULL;
+}
+
+void notificar_aumento_memoria(int tamanio)
+{
+	// TODO: Al momento de que se conecte un nuevo Memory Stick y se amplíe el tamaño total de la memoria,
+	// se deberá notificar al Kernel Scheduler que se dispone de más memoria.
 }
 
 void actualizar_hueco(int base_nuevo_ms, int tamanio_nuevo_ms)
@@ -806,10 +859,19 @@ void recibir_operaciones_ms(int conexion)
 		{
 		default:
 			log_error(logger, "MS se ha desconectado");
+
+			notificar_memoria_corrupta();
+
 			close(conexion);
 			return;
 		}
 	}
+}
+
+void notificar_memoria_corrupta()
+{
+	// TODO: Existe la posibilidad de que en medio de una ejecución un Memory Stick se desconecte.
+	// Dado el caso, se deberá notificar al Kernel Scheduler que la memoria se encuentra corrupta.
 }
 
 int obtener_tamanio_total_ms()
