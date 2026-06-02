@@ -72,3 +72,4 @@ void notificar_memoria_corrupta();
 void notificar_aumento_memoria(int tamanio);
 void responder_mem_free();
 void finalizar_proceso();
+bool hay_hueco_suficiente(int tamanio);

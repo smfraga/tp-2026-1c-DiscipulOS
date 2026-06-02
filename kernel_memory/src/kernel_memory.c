@@ -291,7 +291,7 @@ void responder_lectura_memoria()
 
 char *leer_contenido(int direccion_fisica, int tamanio)
 {
-	// TODO: Va a recibir como parámetros una dirección lógica y el tamaño a leer, por lo que deberá realizar la 
+	// TODO: Va a recibir como parámetros una dirección lógica y el tamaño a leer, por lo que deberá realizar la
 	// traducción de la dirección lógica a física para llevar a cabo la operación. Puede ser 1 o varios MS.
 	char *contenido = malloc(tamanio);
 	memset(contenido, 'A', tamanio);
@@ -321,7 +321,7 @@ void responder_escritura_memoria()
 
 bool escribir_contenido(int direccion_fisica, int tamanio, char *datos)
 {
-	// TODO: Va a recibir como parámetros una dirección lógica y una cantidad de bytes a escribir, por lo que deberá 
+	// TODO: Va a recibir como parámetros una dirección lógica y una cantidad de bytes a escribir, por lo que deberá
 	// realizar la traducción de la dirección lógica a física para llevar a cabo la operación. Puede ser 1 o varios MS.
 	return true;
 }
@@ -382,13 +382,8 @@ void agrandar_segmento_existente(t_list *tabla_segmentos_proceso, int id, int ta
 t_hueco *obtener_hueco_libre(int tamanio)
 {
 	pthread_mutex_lock(&mutex_memoria_fisica);
-	bool hueco_es_suficiente(void *elemento)
-	{
-		t_hueco *hueco = (t_hueco *)elemento;
-		return hueco->tamanio >= tamanio;
-	}
 
-	if (!list_any_satisfy(lista_huecos, hueco_es_suficiente))
+	if (hay_hueco_suficiente(tamanio))
 	{
 		// TODO: se le deberá notificar al Kernel Scheduler que es necesario realizar una compactación y que,
 		// para ello, debe desalojar todas las CPUs. Una vez recibida la confirmación por parte del Kernel de
@@ -398,6 +393,21 @@ t_hueco *obtener_hueco_libre(int tamanio)
 	t_hueco *hueco_elegido = implementar_algoritmo_seleccion_hueco(tamanio);
 	pthread_mutex_unlock(&mutex_memoria_fisica);
 	return hueco_elegido;
+}
+
+bool hay_hueco_suficiente(int tamanio)
+{
+	bool hay_espacio = false;
+	for (int i = 0; i < list_size(lista_huecos); i++)
+	{
+		t_hueco *hueco = (t_hueco *)list_get(lista_huecos, i);
+		if (hueco->tamanio >= tamanio)
+		{
+			hay_espacio = true;
+			break;
+		}
+	}
+	return hay_espacio;
 }
 
 void compactar()
@@ -598,7 +608,7 @@ void des_suspender_proceso()
 
 void finalizar_proceso()
 {
-	// TODO: Esta operación se utiliza para finalizar un Proceso, por lo que solamente va a recibir un PID y a partir de este PID recibido se deberán liberar 
+	// TODO: Esta operación se utiliza para finalizar un Proceso, por lo que solamente va a recibir un PID y a partir de este PID recibido se deberán liberar
 	// todos los segmentos asociados al Proceso y todas las estructuras asociadas al mismo.
 }
 
