@@ -7,7 +7,7 @@ extern int index_pid;
 extern sem_t sem_hay_en_estado_new;
 extern pthread_mutex_t mutex_lista_procesos;
 extern t_queue *estado_new;
-
+extern bool compactacion_en_curso;
 extern t_list *estado_ready;
 extern pthread_mutex_t mutex_estado_ready;
 extern sem_t sem_ready;
@@ -141,3 +141,5 @@ void *hilo_cronometro_suspension(void *args);
 void remover_proceso_de_lista_por_pid(t_list *lista, int pid);
 void gestionar_fin_de_io(t_proceso *proceso);
 t_mutex* buscar_mutex_por_nombre(char* nombre);
+bool mayor_prioridad(void* a, void* b);
+void evaluar_des_suspension();
