@@ -36,8 +36,9 @@ extern pthread_mutex_t mutex_estado_susp_ready;
 extern t_list* lista_mutex;
 extern pthread_mutex_t mutex_lista_mutex;
 
-
+extern int indice_des_suspension;
 extern int suspension_timeout;
+extern int contador_suspensiones;
 
 typedef struct
 {
@@ -69,6 +70,7 @@ typedef struct
     char *path;
     int prioridad;
     t_estado_proc estado;
+    int ticket_suspension;
 } t_proceso;
 
 typedef struct
@@ -143,3 +145,4 @@ void gestionar_fin_de_io(t_proceso *proceso);
 t_mutex* buscar_mutex_por_nombre(char* nombre);
 bool mayor_prioridad(void* a, void* b);
 void evaluar_des_suspension();
+void* hilo_esperar_cpus_y_compactar(void* arg);

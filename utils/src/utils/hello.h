@@ -81,10 +81,9 @@ typedef enum
     MEMORIA_CORRUPTA_BSOD,
     PETICION_COMPACTACION, // KM le manda al KS la peticion de compactacion
     FIN_COMPACTACION,  // KM le avisa al KS que finalizo la compactacion
-    EJECUTAR_COMPACTACION,  // este manda KS a KM cuando las CPU estan vacías.
-    OK_ESPACIO_MEMORIA,
-    NECESITA_COMPACTACION,
-    SOLICITUD_COMPACTACION_DESDE_KS,  // ESTOS DOS ULTIMOS RESTA DEFINIR SI VAN A QUEDAR ASI O LOS MODIFICO
+    EJECUTAR_COMPACTACION,  // este manda KS a KM cuando las CPU estan vacías y puede iniciar la compactacion.
+    OK_ESPACIO_MEMORIA,   // la respuesta de des suspender proceso. aca me tenes q mandar el PID.
+    ERROR_OUT_OF_MEMORY, // LO CONTRARIO A OK ESPACIO MEMORIA
     SOLICITUD_MEM_FREE,
     FINALIZAR_PROCESO,
 

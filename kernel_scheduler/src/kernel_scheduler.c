@@ -10,6 +10,8 @@ pthread_mutex_t mutex_estado_new;
 sem_t sem_hay_en_estado_new;
 
 bool compactacion_en_curso;
+int indice_des_suspension;
+int contador_suspensiones;
 
 t_list *estado_ready;
 pthread_mutex_t mutex_estado_ready;
@@ -81,6 +83,8 @@ int main(int argc, char *argv[])
 	quantum_rr = config_get_int_value(config, "RR_QUANTUM");
 	suspension_timeout = config_get_int_value(config, "SUSPENSION_TIMEOUT");
 	compactacion_en_curso = false;
+	indice_des_suspension = 0;
+	contador_suspensiones = 0;
 
 	logger = iniciar_logger("kernel_scheduler.log", "KERNEL_SCHEDULER", log_level);
 
@@ -880,7 +884,7 @@ void *escuchar_kernel_memory(void *arg)
 			pthread_mutex_unlock(&mutex_lista_cpu);
 
 			// 2. Esperamos a que todas las CPUs se vacíen
-			int total_cpus = list_size(lista_conexiones_cpu);
+			/*int total_cpus = list_size(lista_conexiones_cpu);
 			int cpus_libres_actuales;
 			do
 			{
@@ -897,6 +901,12 @@ void *escuchar_kernel_memory(void *arg)
 			t_paquete *paquete_ok = crear_paquete(EJECUTAR_COMPACTACION);
 			enviar_paquete(paquete_ok, conexion_kernel_memory);
 			eliminar_paquete(paquete_ok);
+			*/
+
+			// 2 y 3. Delegamos la espera de CPUs y el envío del OK a un hilo independiente
+			pthread_t hilo_comp;
+			pthread_create(&hilo_comp, NULL, hilo_esperar_cpus_y_compactar, NULL);
+			pthread_detach(hilo_comp);
 
 			break;
 		}
@@ -910,6 +920,56 @@ void *escuchar_kernel_memory(void *arg)
 			evaluar_des_suspension();
 			break;
 		}
+		case OK_ESPACIO_MEMORIA:
+		{
+			// Recibimos la confirmación con el PID que logró entrar
+			t_list *paquete = recibir_paquete(conexion_kernel_memory); 
+			int pid_aprobado = *(int *)list_get(paquete, 0);
+			list_destroy_and_destroy_elements(paquete, free);
+
+			t_proceso *p = NULL;
+
+			// Lo buscamos y lo sacamos de la lista de suspendidos
+			pthread_mutex_lock(&mutex_estado_susp_ready);
+			for (int i = 0; i < list_size(estado_susp_ready); i++)
+			{
+				t_proceso *proc_temp = list_get(estado_susp_ready, i);
+				if (proc_temp->pid == pid_aprobado)
+				{
+					p = list_remove(estado_susp_ready, i);
+					break;
+				}
+			}
+			pthread_mutex_unlock(&mutex_estado_susp_ready);
+
+			// Si lo encontramos, lo pasamos a READY
+			if (p != NULL)
+			{
+				p->estado = READY;
+				log_info(logger, "## (%d) Pasa del estado SUSP_READY al estado READY", p->pid);
+
+				pthread_mutex_lock(&mutex_estado_ready);
+				list_add(estado_ready, p);
+				pthread_mutex_unlock(&mutex_estado_ready);
+
+				sem_post(&sem_ready); // Despertamos al PCP
+			}
+
+			evaluar_des_suspension();
+			break;
+		}
+		case ERROR_OUT_OF_MEMORY:
+		{
+			t_list *paquete = recibir_paquete(conexion_kernel_memory);
+			list_destroy_and_destroy_elements(paquete, free);
+
+			// El proceso actual no entra (ya sea por falta total de RAM o por fragmentación).
+			// Como no podemos compactar por un proceso suspendido, simplemente lo ignoramos por ahora
+			// e incrementamos el índice para intentar con el siguiente proceso de la lista.
+			indice_des_suspension++;
+			evaluar_des_suspension();
+			break;
+		}
 		case -1:
 		{
 			log_error(logger, "Kernel Memory se desconectó trágicamente.");
@@ -920,6 +980,39 @@ void *escuchar_kernel_memory(void *arg)
 			break;
 		}
 	}
+	return NULL;
+}
+
+void *hilo_esperar_cpus_y_compactar(void *arg)
+{
+	// Obtenemos el total de CPUs conectadas de forma segura
+	pthread_mutex_lock(&mutex_lista_cpu);
+	int total_cpus = list_size(lista_conexiones_cpu);
+	pthread_mutex_unlock(&mutex_lista_cpu);
+
+	int cpus_libres_actuales;
+
+	// Esperamos activamente hasta que todas las CPUs devuelvan el semáforo
+	do
+	{
+		sem_getvalue(&sem_cpus_libres, &cpus_libres_actuales);
+		if (cpus_libres_actuales < total_cpus)
+		{
+			usleep(10000); // 10ms de espera para no saturar el procesador
+		}
+	} while (cpus_libres_actuales < total_cpus);
+
+	log_info(logger, "Todas las CPUs vaciadas. Dando luz verde a Kernel Memory para compactar.");
+
+	// Le damos el OK a Kernel Memory
+	t_paquete *paquete_ok = crear_paquete(EJECUTAR_COMPACTACION);
+
+	pthread_mutex_lock(&mutex_conexion_memory);
+	enviar_paquete(paquete_ok, conexion_kernel_memory);
+	pthread_mutex_unlock(&mutex_conexion_memory);
+
+	eliminar_paquete(paquete_ok);
+
 	return NULL;
 }
 
@@ -1366,6 +1459,7 @@ void *hilo_cronometro_suspension(void *args)
 
 		// Le cambiamos el estado y lo metemos en SUSP_BLOCK
 		proceso_encontrado->estado = SUSP_BLOCK;
+		proceso_encontrado->ticket_suspension = contador_suspensiones++;
 		log_info(logger, "## (%d) Pasa del estado BLOCK al estado SUSP_BLOCK", pid_a_suspender);
 
 		pthread_mutex_lock(&mutex_estado_susp_block);
@@ -1472,73 +1566,45 @@ t_mutex *buscar_mutex_por_nombre(char *nombre)
 	return NULL;
 }
 
-bool mayor_prioridad(void* a, void* b) {
-    t_proceso* p1 = (t_proceso*)a;
-    t_proceso* p2 = (t_proceso*)b;
-    // Asumiendo que tenés un campo 'prioridad' en t_proceso. 
-    // Si prioridad 0 es más alta que 1, usá <. Si 10 es más alta que 1, usá >.
-    return p1->prioridad < p2->prioridad; 
+bool mayor_prioridad(void *a, void *b)
+{
+	t_proceso *p1 = (t_proceso *)a;
+	t_proceso *p2 = (t_proceso *)b;
+
+	if (p1->prioridad == p2->prioridad)
+	{
+		return p1->ticket_suspension < p2->ticket_suspension;
+	}
+	return p1->prioridad < p2->prioridad;
 }
 
-void evaluar_des_suspension() {
-    pthread_mutex_lock(&mutex_estado_susp_ready);
-    
-    if (list_is_empty(estado_susp_ready)) {
-        pthread_mutex_unlock(&mutex_estado_susp_ready);
-        return;
-    }
+void evaluar_des_suspension()
+{
+	pthread_mutex_lock(&mutex_estado_susp_ready);
 
-    // Ordenamos la lista por prioridad (mantiene el FIFO para empates)
-    list_sort(estado_susp_ready, mayor_prioridad);
+	if (list_is_empty(estado_susp_ready) || indice_des_suspension >= list_size(estado_susp_ready))
+	{
+		indice_des_suspension = 0;
+		pthread_mutex_unlock(&mutex_estado_susp_ready);
+		return;
+	}
 
-    // Iteramos con un while porque podemos remover elementos en el medio
-    int i = 0;
-    while (i < list_size(estado_susp_ready)) {
-        t_proceso *p = list_get(estado_susp_ready, i);
+	if (indice_des_suspension == 0)
+	{
+		list_sort(estado_susp_ready, mayor_prioridad);
+	}
 
-        // Le preguntamos a Kernel Memory si hay lugar para este proceso
-        t_paquete *paquete = crear_paquete(DES_SUSPENDER_PROCESO);
-        agregar_a_paquete(paquete, &(p->pid), sizeof(int));
-        
-        pthread_mutex_lock(&mutex_conexion_memory);
-        enviar_paquete(paquete, conexion_kernel_memory);
-        eliminar_paquete(paquete);
+	t_proceso *p = list_get(estado_susp_ready, indice_des_suspension);
+	int pid_a_evaluar = p->pid;
 
-        // Esperamos la respuesta de Memoria
-        op_code respuesta = recibir_operacion(conexion_kernel_memory);
-        // Descartamos la lista vacía que manda crear_paquete internamente si no hay payload
-        t_list* payload_vacio = recibir_paquete(conexion_kernel_memory); 
-        list_destroy_and_destroy_elements(payload_vacio, free);
-        pthread_mutex_unlock(&mutex_conexion_memory);
+	pthread_mutex_unlock(&mutex_estado_susp_ready);
 
-        if (respuesta == OK_ESPACIO_MEMORIA) {
-            // Entró. Lo sacamos de SUSP_READY y lo mandamos a READY
-            list_remove(estado_susp_ready, i);
-            p->estado = READY;
-            
-            log_info(logger, "## (%d) Pasa del estado SUSP_READY al estado READY", p->pid);
+	t_paquete *paquete = crear_paquete(DES_SUSPENDER_PROCESO);
+	agregar_a_paquete(paquete, &pid_a_evaluar, sizeof(int));
 
-            pthread_mutex_lock(&mutex_estado_ready);
-            list_add(estado_ready, p);
-            pthread_mutex_unlock(&mutex_estado_ready);
+	pthread_mutex_lock(&mutex_conexion_memory);
+	enviar_paquete(paquete, conexion_kernel_memory);
+	pthread_mutex_unlock(&mutex_conexion_memory);
 
-            sem_post(&sem_ready); // Avisamos al PCP que hay uno nuevo
-            
-            // NO incrementamos 'i' porque al remover, el elemento de la derecha se desplazó a la izquierda
-        } else if (respuesta == NECESITA_COMPACTACION) {
-            // Hay huecos pero fragmentados. Frenamos la des-suspensión y 
-            // le decimos a KM que compacte (lo que nos va a devolver a este mismo punto más tarde)
-            t_paquete *paquete_comp = crear_paquete(SOLICITUD_COMPACTACION_DESDE_KS);
-            pthread_mutex_lock(&mutex_conexion_memory);
-            enviar_paquete(paquete_comp, conexion_kernel_memory);
-            pthread_mutex_unlock(&mutex_conexion_memory);
-            eliminar_paquete(paquete_comp);
-            break; // Cortamos el bucle hasta que KM nos avise FIN_COMPACTACION
-        } else { // ERROR_OUT_OF_MEMORY
-            // No entra ni compactando. Lo dejamos en SUSP_READY y probamos con el siguiente
-            i++; 
-        }
-    }
-    
-    pthread_mutex_unlock(&mutex_estado_susp_ready);
+	eliminar_paquete(paquete);
 }
