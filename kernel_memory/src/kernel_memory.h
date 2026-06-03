@@ -16,6 +16,7 @@ typedef struct
 
 typedef struct
 {
+	int conexion;
 	int direccion_fisica;
 	int tamanio;
 } t_memory_stick;
@@ -27,14 +28,13 @@ typedef struct
 } t_hueco;
 
 void esperar_conexiones(int server_fd);
-t_proceso *buscar_proceso(int pid);
+t_proceso *obtener_proceso(int pid);
 void inicializar_contexto(t_contexto_ejecucion *contexto);
 t_list *cargar_instrucciones(char *ruta_completa);
 void *atender_kernel_scheduler(void *arg);
 void recibir_operaciones_ks();
 void crear_proceso();
 void responder_espacio_memoria();
-int obtener_espacio_memoria(int espacio_memoria);
 void responder_lectura_memoria();
 void responder_escritura_memoria();
 void responder_mem_alloc();
@@ -64,7 +64,7 @@ int obtener_direccion_fisica();
 void actualizar_hueco(int base_nuevo_ms, int tamanio_nuevo_ms);
 int obtener_tamanio_total_ms();
 char *leer_contenido(int direccion_fisica, int tamanio);
-bool escribir_contenido(int direccion_fisica, int tamanio, char *datos);
+void escribir_contenido(int direccion_fisica, int tamanio, char *datos);
 void mover_datos_fisicos(int base_vieja, int base_nueva, int tamanio);
 void *atender_swap(void *arg);
 void recibir_operaciones_swap();
@@ -73,3 +73,7 @@ void notificar_aumento_memoria(int tamanio);
 void responder_mem_free();
 void finalizar_proceso();
 bool hay_hueco_suficiente(int tamanio);
+char *solicitar_lectura_ms(t_memory_stick *ms, int dir_local, int bytes_leer);
+void solicitar_escritura_ms(t_memory_stick *ms, int dir_local, int bytes_escribir, char *datos_a_escribir);
+int obtener_memoria_proceso(int pid);
+bool hay_espacio(int bytes);
