@@ -792,7 +792,7 @@ void *escuchar_kernel_memory(void *arg)
 			// Otra operación que tenés en tu hello.h
 			break;
 		}
-		case MEMORIA_CORRUPTA_BSOD:
+		case MEMORIA_CORRUPTA:
 		{
 			log_error(logger, "¡Catástrofe! Kernel Memory reportó corrupción de memoria (BSOD)");
 

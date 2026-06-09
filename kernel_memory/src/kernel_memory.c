@@ -428,7 +428,7 @@ void responder_escritura_memoria()
 	char *datos = (char *)list_get(paquete, 2);
 
 	bool respuesta = escribir_contenido(direccion_fisica, tamanio, datos);
-	if(!respuesta)
+	if (!respuesta)
 	{
 		log_error(logger, "No se pudo realizar la escritura de memoria");
 	}
@@ -477,9 +477,10 @@ bool escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos)
 		}
 
 		respuesta = solicitar_escritura_ms(ms_elegido, dir_local, bytes_escribir, datos + offset_buffer_origen);
-		if (!respuesta) {
-            return false;
-        }
+		if (!respuesta)
+		{
+			return false;
+		}
 
 		bytes_restantes_escribir -= bytes_escribir;
 		dir_actual += bytes_escribir;
@@ -509,7 +510,7 @@ bool solicitar_escritura_ms(t_memory_stick *ms, int dir_local, int bytes_escribi
 		if (cod_op == CONFIRMACION_ESCRITURA)
 		{
 			t_paquete *paquete_recibido = recibir_paquete(ms->conexion);
-			bool respuesta = *(bool*)list_get(paquete_recibido,0);
+			bool respuesta = *(bool *)list_get(paquete_recibido, 0);
 			list_destroy_and_destroy_elements(paquete_recibido, free);
 
 			return respuesta;
@@ -527,7 +528,7 @@ void responder_mem_alloc()
 	t_proceso *proceso = obtener_proceso(pid);
 	t_list *tabla_segmentos_proceso = proceso->contexto.segmentos;
 
-	if (existe_segmento(tabla_segmentos_proceso, pid, id))
+	if (buscar_segmento(tabla_segmentos_proceso, id) != NULL)
 	{
 		agrandar_segmento_existente(tabla_segmentos_proceso, id, tamanio);
 	}
@@ -537,22 +538,11 @@ void responder_mem_alloc()
 		log_info(logger, "## PID: %d - Segmento Creado %d - Tamaño: %d", pid, id, tamanio);
 	}
 
-	// TODO: Responderle al KS
+	t_list *paquete_nuevo = crear_paquete(RESPUESTA_MEM_ALLOC);
+	enviar_paquete(paquete_nuevo, conexion_ks);
 
+	eliminar_paquete(paquete);
 	list_destroy_and_destroy_elements(paquete, free);
-}
-
-bool existe_segmento(t_list *tabla_segmentos_proceso, int pid, int id_buscado)
-{
-	for (int i = 0; i < list_size(tabla_segmentos_proceso); i++)
-	{
-		t_segmento *seg = list_get(tabla_segmentos_proceso, i);
-		if (seg->id == id_buscado)
-		{
-			return true;
-		}
-	}
-	return false;
 }
 
 void crear_segmento_nuevo(t_list *tabla_segmentos_proceso, int id, int tamanio)
@@ -562,25 +552,126 @@ void crear_segmento_nuevo(t_list *tabla_segmentos_proceso, int id, int tamanio)
 	crear_segmento(tabla_segmentos_proceso, hueco_libre->base, id, tamanio);
 }
 
-void agrandar_segmento_existente(t_list *tabla_segmentos_proceso, int id, int tamanio)
+void agrandar_segmento_existente(t_list *tabla_segmentos_proceso, int id, int tamanio_agrandar)
 {
-	// TODO: Debemos agrandar un segmento ya existente.
+	t_segmento *segmento = buscar_segmento(tabla_segmentos_proceso, id);
+	int tamanio_actual = segmento->limite;
+	int nuevo_tamanio = tamanio_actual + tamanio_agrandar;
+
+	pthread_mutex_lock(&mutex_memoria_fisica);
+
+	// Caso 1: Hay un hueco seguido al segmento que tiene el tamanio suficiente para agrandar el segmento.
+	for (int i = 0; i < list_size(lista_huecos); i++)
+	{
+		t_hueco *hueco = list_get(lista_huecos, i);
+
+		if (hueco->base == (segmento->base + segmento->limite))
+		{
+			if (hueco->tamanio >= tamanio_agrandar)
+			{
+				if (hueco->tamanio == tamanio_agrandar)
+				{
+					list_remove_and_destroy_element(lista_huecos, i, free);
+				}
+				else
+				{
+					hueco->base += tamanio_agrandar;
+					hueco->tamanio -= tamanio_agrandar;
+				}
+				segmento->limite = nuevo_tamanio;
+				pthread_mutex_unlock(&mutex_memoria_fisica);
+
+				return;
+			}
+		}
+	}
+	pthread_mutex_unlock(&mutex_memoria_fisica);
+
+	// Caso 2: No hay un hueco suficiente, hay que recolocar el segmento.
+	t_hueco *hueco_libre = obtener_hueco_libre(nuevo_tamanio);
+
+	int nueva_base = hueco_libre->base;
+	int base_vieja = segmento->base;
+
+	// Ocupamos el nuevo espacio, movemos los bytes actuales y liberamos el bloque viejo
+	eliminar_hueco(nueva_base, nuevo_tamanio);
+	mover_datos_fisicos(base_vieja, nueva_base, tamanio_actual);
+	crear_nuevo_hueco(base_vieja, tamanio_actual);
+
+	// Actualizamos el descriptor del segmento
+	segmento->base = nueva_base;
+	segmento->limite = nuevo_tamanio;
+
+	log_debug(logger, "Se agrando el segmento existente con id: %d", id);
+}
+
+void crear_nuevo_hueco(int base, int tamanio)
+{
+	t_hueco *nuevo_hueco = malloc(sizeof(t_hueco));
+	nuevo_hueco->base = base;
+	nuevo_hueco->tamanio = tamanio;
+
+	pthread_mutex_lock(&mutex_memoria_fisica);
+	list_add(lista_huecos, nuevo_hueco);
+	pthread_mutex_unlock(&mutex_memoria_fisica);
+}
+
+t_segmento *buscar_segmento(t_list *tabla_segmentos_proceso, int id_buscado)
+{
+	for (int i = 0; i < list_size(tabla_segmentos_proceso); i++)
+	{
+		t_segmento *seg = list_get(tabla_segmentos_proceso, i);
+		if (seg->id == id_buscado)
+		{
+			return seg;
+		}
+	}
+	log_error(logger, "No se encontro el segmento del id: %d", id);
+	return NULL;
 }
 
 t_hueco *obtener_hueco_libre(int tamanio)
 {
-	pthread_mutex_lock(&mutex_memoria_fisica);
-
-	if (hay_hueco_suficiente(tamanio))
+	if (!hay_hueco_suficiente(tamanio))
 	{
-		// TODO: se le deberá notificar al Kernel Scheduler que es necesario realizar una compactación y que,
-		// para ello, debe desalojar todas las CPUs. Una vez recibida la confirmación por parte del Kernel de
-		// que se desalojaron las CPUs comenzará el proceso de compactación.
-		compactar();
+
+		// Avisamos que se va a compactar
+		t_list *paquete = crear_paquete(PETICION_COMPACTACION);
+		enviar_paquete(paquete, conexion_ks);
+		eliminar_paquete(paquete);
+
+		// Esperamos a que nos confirme para compactar
+		esperar_confirmacion_compactacion();
+
+		// Avisamos que finalizo la compactacion
+		t_list *nuevo_paquete = crear_paquete(FIN_COMPACTACION);
+		enviar_paquete(nuevo_paquete, conexion_ks);
+		eliminar_paquete(nuevo_paquete);
 	}
+	pthread_mutex_lock(&mutex_memoria_fisica);
 	t_hueco *hueco_elegido = implementar_algoritmo_seleccion_hueco(tamanio);
 	pthread_mutex_unlock(&mutex_memoria_fisica);
 	return hueco_elegido;
+}
+
+void esperar_confirmacion_compactacion()
+{
+	while (true)
+	{
+		int cod_op = recibir_operacion(conexion_ks);
+
+		switch (cod_op)
+		{
+		case EJECUTAR_COMPACTACION:
+			pthread_mutex_lock(&mutex_memoria_fisica);
+			compactar();
+			pthread_mutex_unlock(&mutex_memoria_fisica);
+			return;
+
+		default:
+			break;
+		}
+	}
 }
 
 bool hay_hueco_suficiente(int tamanio)
@@ -733,12 +824,12 @@ void eliminar_hueco(int base, int tamanio_segmento)
 
 	for (int i = 0; i < list_size(lista_huecos); i++)
 	{
-		t_hueco *h = list_get(lista_huecos, i);
+		t_hueco *hueco = list_get(lista_huecos, i);
 
 		// Buscamos el hueco que coincida con la base donde estamos asignando
-		if (h->base == base)
+		if (hueco->base == base)
 		{
-			if (h->tamanio == tamanio_segmento)
+			if (hueco->tamanio == tamanio_segmento)
 			{
 				// El segmento ocupa la totalidad del hueco
 				list_remove_and_destroy_element(lista_huecos, i, free);
@@ -747,10 +838,10 @@ void eliminar_hueco(int base, int tamanio_segmento)
 			else
 			{
 				// El segmento ocupa solo una parte del hueco
-				h->base += tamanio_segmento;
-				h->tamanio -= tamanio_segmento;
+				hueco->base += tamanio_segmento;
+				hueco->tamanio -= tamanio_segmento;
 				log_debug(logger, "Hueco en base %d actualizado. Nueva base: %d, Nuevo tamaño: %d",
-						  base, h->base, h->tamanio);
+						  base, hueco->base, hueco->tamanio);
 			}
 			break;
 		}
@@ -775,9 +866,51 @@ void crear_segmento(t_list *tabla_segmentos_proceso, int base, int id, int limit
 
 void responder_mem_free()
 {
-	// TODO: Al momento de eliminar un segmento se recibirá como parámetro el PID y el ID del segmento a eliminar
-	// y se procederá simplemente a eliminar dicha entrada en la tabla de segmentos del proceso. Por último,
-	// se marcará ese espacio como libre en la memoria.
+	t_list *paquete = recibir_paquete(conexion_ks);
+	int pid = *(int *)list_get(paquete, 0);
+	int id_segmento = *(int *)list_get(paquete, 1);
+
+	// Buscamos el proceso y su tabla local
+	t_proceso *proceso = obtener_proceso(pid);
+	t_list *tabla_segmentos_proceso = proceso->contexto.segmentos;
+
+	// Buscamos el segmento específico para guardar su base y tamaño antes de destruirlo
+	t_segmento *seg_a_eliminar = buscar_segmento(tabla_segmentos_proceso, id_segmento);
+	int base_liberar = seg_a_eliminar->base;
+	int tam_liberar = seg_a_eliminar->limite;
+
+	// Removemos el segmento de la tabla la tabla de segmentos del proceso
+	for (int i = 0; i < list_size(tabla_segmentos_proceso); i++)
+	{
+		t_segmento *s = list_get(tabla_segmentos_proceso, i);
+		if (s->id == id_segmento)
+		{
+			list_remove(tabla_segmentos_proceso, i);
+			break;
+		}
+	}
+
+	// Removemos el segmento de la tabla global de segmentos
+	pthread_mutex_lock(&mutex_memoria_fisica);
+	for (int i = 0; i < list_size(tabla_segmentos); i++)
+	{
+		t_segmento *s = list_get(tabla_segmentos, i);
+		if (s->id == id_segmento)
+		{
+			list_remove(tabla_segmentos, i);
+			break;
+		}
+	}
+	pthread_mutex_unlock(&mutex_memoria_fisica);
+
+	crear_nuevo_hueco(base_liberar, tam_liberar);
+
+	t_paquete *paquete_respuesta = crear_paquete(CONFIRMACION_MEM_FREE);
+	enviar_paquete(paquete_respuesta, conexion_ks);
+
+	eliminar_paquete(paquete_respuesta);
+	free(seg_a_eliminar);
+	list_destroy_and_destroy_elements(paquete, free);
 }
 
 void suspender_proceso()
@@ -1031,13 +1164,10 @@ void recibir_operaciones_ms(int conexion)
 	{
 		int cod_op = recibir_operacion(conexion);
 
-		switch (cod_op)
+		if (cod_op <= 0)
 		{
-		default:
 			log_error(logger, "MS se ha desconectado");
-
 			notificar_memoria_corrupta();
-
 			close(conexion);
 			return;
 		}
@@ -1046,8 +1176,9 @@ void recibir_operaciones_ms(int conexion)
 
 void notificar_memoria_corrupta()
 {
-	// TODO: Existe la posibilidad de que en medio de una ejecución un Memory Stick se desconecte.
-	// Dado el caso, se deberá notificar al Kernel Scheduler que la memoria se encuentra corrupta.
+	t_paquete *paquete = crear_paquete(MEMORIA_CORRUPTA);
+	enviar_paquete(paquete, conexion_ks);
+	eliminar_paquete(paquete);
 }
 
 int obtener_tamanio_total_ms()
@@ -1092,17 +1223,8 @@ void recibir_operaciones_swap()
 	{
 		int cod_op = recibir_operacion(conexion_swap);
 
-		switch (cod_op)
+		if (cod_op <= 0)
 		{
-		case ESCRITURA_EXITOSA:
-			// TODO: implementar
-			break;
-
-		case LECTURA_EXITOSA:
-			// TODO: implementar
-			break;
-
-		default:
 			log_error(logger, "SWAP se ha desconectado");
 			close(conexion_swap);
 			return;
