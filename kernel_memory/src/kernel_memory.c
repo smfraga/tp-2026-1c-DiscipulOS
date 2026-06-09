@@ -196,7 +196,7 @@ void crear_proceso()
 	pthread_mutex_unlock(&mutex_lista_procesos);
 
 	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_CREAR_PROCESO);
-	agregar_a_paquete(nuevo_paquete, puntero_pid, sizeof(int));
+	agregar_a_paquete(nuevo_paquete, &pid_recibido, sizeof(int));
 	enviar_paquete(nuevo_paquete, conexion_ks);
 
 	free(ruta_completa);
@@ -331,7 +331,6 @@ char *leer_contenido(int direccion_fisica, int tamanio_leer)
 
 		int base_ms = ms_elegido->direccion_fisica;
 		int tam_ms = ms_elegido->tamanio;
-		int conexion_ms = ms_elegido->conexion;
 
 		pthread_mutex_unlock(&mutex_memoria_fisica);
 
@@ -384,7 +383,7 @@ char *solicitar_lectura_ms(t_memory_stick *ms, int dir_local, int bytes_leer)
 		}
 		if (cod_op == CONFIRMACION_LECTURA)
 		{
-			t_paquete *paquete_recibido = recibir_paquete(ms->conexion);
+			t_list *paquete_recibido = recibir_paquete(ms->conexion);
 			char *contenido_leido = (char *)list_get(paquete_recibido, 0);
 			list_destroy(paquete_recibido);
 			return contenido_leido;
@@ -476,7 +475,7 @@ bool escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos)
 			bytes_escribir = bytes_restantes_ms;
 		}
 
-		respuesta = solicitar_escritura_ms(ms_elegido, dir_local, bytes_escribir, datos + offset_buffer_origen);
+		bool respuesta = solicitar_escritura_ms(ms_elegido, dir_local, bytes_escribir, datos + offset_buffer_origen);
 		if (!respuesta)
 		{
 			return false;
@@ -509,7 +508,7 @@ bool solicitar_escritura_ms(t_memory_stick *ms, int dir_local, int bytes_escribi
 		}
 		if (cod_op == CONFIRMACION_ESCRITURA)
 		{
-			t_paquete *paquete_recibido = recibir_paquete(ms->conexion);
+			t_list *paquete_recibido = recibir_paquete(ms->conexion);
 			bool respuesta = *(bool *)list_get(paquete_recibido, 0);
 			list_destroy_and_destroy_elements(paquete_recibido, free);
 
@@ -538,10 +537,10 @@ void responder_mem_alloc()
 		log_info(logger, "## PID: %d - Segmento Creado %d - Tamaño: %d", pid, id, tamanio);
 	}
 
-	t_list *paquete_nuevo = crear_paquete(RESPUESTA_MEM_ALLOC);
+	t_paquete *paquete_nuevo = crear_paquete(RESPUESTA_MEM_ALLOC);
 	enviar_paquete(paquete_nuevo, conexion_ks);
 
-	eliminar_paquete(paquete);
+	eliminar_paquete(paquete_nuevo);
 	list_destroy_and_destroy_elements(paquete, free);
 }
 
@@ -626,17 +625,20 @@ t_segmento *buscar_segmento(t_list *tabla_segmentos_proceso, int id_buscado)
 			return seg;
 		}
 	}
-	log_error(logger, "No se encontro el segmento del id: %d", id);
+	log_error(logger, "No se encontro el segmento del id: %d", id_buscado);
 	return NULL;
 }
 
 t_hueco *obtener_hueco_libre(int tamanio)
 {
+	pthread_mutex_lock(&mutex_memoria_fisica);
+
 	if (!hay_hueco_suficiente(tamanio))
 	{
+		pthread_mutex_unlock(&mutex_memoria_fisica);
 
 		// Avisamos que se va a compactar
-		t_list *paquete = crear_paquete(PETICION_COMPACTACION);
+		t_paquete *paquete = crear_paquete(PETICION_COMPACTACION);
 		enviar_paquete(paquete, conexion_ks);
 		eliminar_paquete(paquete);
 
@@ -644,11 +646,13 @@ t_hueco *obtener_hueco_libre(int tamanio)
 		esperar_confirmacion_compactacion();
 
 		// Avisamos que finalizo la compactacion
-		t_list *nuevo_paquete = crear_paquete(FIN_COMPACTACION);
+		t_paquete *nuevo_paquete = crear_paquete(FIN_COMPACTACION);
 		enviar_paquete(nuevo_paquete, conexion_ks);
 		eliminar_paquete(nuevo_paquete);
+
+		pthread_mutex_lock(&mutex_memoria_fisica);
 	}
-	pthread_mutex_lock(&mutex_memoria_fisica);
+
 	t_hueco *hueco_elegido = implementar_algoritmo_seleccion_hueco(tamanio);
 	pthread_mutex_unlock(&mutex_memoria_fisica);
 	return hueco_elegido;
@@ -663,9 +667,7 @@ void esperar_confirmacion_compactacion()
 		switch (cod_op)
 		{
 		case EJECUTAR_COMPACTACION:
-			pthread_mutex_lock(&mutex_memoria_fisica);
 			compactar();
-			pthread_mutex_unlock(&mutex_memoria_fisica);
 			return;
 
 		default:
@@ -796,6 +798,7 @@ t_hueco *best_fit(int tamanio_buscado)
 			}
 		}
 	}
+
 	return mejor_hueco;
 }
 
@@ -815,6 +818,7 @@ t_hueco *worst_fit(int tamanio_buscado)
 			}
 		}
 	}
+
 	return peor_hueco;
 }
 
@@ -895,7 +899,7 @@ void responder_mem_free()
 	for (int i = 0; i < list_size(tabla_segmentos); i++)
 	{
 		t_segmento *s = list_get(tabla_segmentos, i);
-		if (s->id == id_segmento)
+		if (s->id == id_segmento && s->base == base_liberar)
 		{
 			list_remove(tabla_segmentos, i);
 			break;
@@ -1098,7 +1102,7 @@ void *atender_memory_stick(void *conexion)
 
 	list_add(lista_memory_sticks, ms);
 
-	notificar_aumento_memoria(tamanio);
+	notificar_aumento_memoria();
 
 	pthread_mutex_unlock(&mutex_memoria_fisica);
 

@@ -27,53 +27,65 @@ typedef struct
 	int tamanio;
 } t_hueco;
 
+/*---------------------------------------------------MAIN-------------------------------------------------------------*/
 void esperar_conexiones(int server_fd);
-t_proceso *obtener_proceso(int pid);
-void inicializar_contexto(t_contexto_ejecucion *contexto);
-t_list *cargar_instrucciones(char *ruta_completa);
+
+/*---------------------------------------------------KERNEL SCHEDULER-------------------------------------------------------------*/
 void *atender_kernel_scheduler(void *arg);
 void recibir_operaciones_ks();
 void crear_proceso();
+void inicializar_contexto(t_contexto_ejecucion *contexto);
+t_list *cargar_instrucciones(char *ruta_completa);
 void responder_espacio_memoria();
+int obtener_memoria_proceso(int pid);
+bool hay_espacio(int bytes);
 void responder_lectura_memoria();
+char *leer_contenido(int direccion_fisica, int tamanio_leer);
+char *solicitar_lectura_ms(t_memory_stick *ms, int dir_local, int bytes_leer);
+t_memory_stick *obtener_memory_stick(int direccion_fisica);
 void responder_escritura_memoria();
+bool escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos);
+bool solicitar_escritura_ms(t_memory_stick *ms, int dir_local, int bytes_escribir, char *datos_a_escribir);
 void responder_mem_alloc();
-void suspender_proceso();
-void des_suspender_proceso();
-t_segmento *buscar_segmento(t_list *tabla_segmentos_proceso, int id_buscado);
 void crear_segmento_nuevo(t_list *tabla_segmentos_proceso, int id, int tamanio);
 void agrandar_segmento_existente(t_list *tabla_segmentos_proceso, int id, int tamanio_agrandar);
+void crear_nuevo_hueco(int base, int tamanio);
+t_segmento *buscar_segmento(t_list *tabla_segmentos_proceso, int id_buscado);
 t_hueco *obtener_hueco_libre(int tamanio);
-void eliminar_hueco(int base, int tamanio_segmento);
-void crear_segmento(t_list *tabla_segmentos_proceso, int base, int id, int limite);
+void esperar_confirmacion_compactacion();
+bool hay_hueco_suficiente(int tamanio);
 void compactar();
 bool comparar_por_base(void *a, void *b);
+void mover_datos_fisicos(int base_vieja, int base_nueva, int tamanio);
 t_hueco *implementar_algoritmo_seleccion_hueco(int tamanio);
 t_hueco *best_fit(int tamanio_buscado);
 t_hueco *worst_fit(int tamanio_buscado);
+void eliminar_hueco(int base, int tamanio_segmento);
+void crear_segmento(t_list *tabla_segmentos_proceso, int base, int id, int limite);
+void responder_mem_free();
+void suspender_proceso();
+void des_suspender_proceso();
+void finalizar_proceso();
+
+/*---------------------------------------------------CPU-------------------------------------------------------------*/
 void *atender_cpu(void *conexion);
 void recibir_operaciones_cpu(int conexion);
 void responder_contexto_ejecucion(int conexion);
 void actualizar_contexto_ejecucion(int conexion);
 void actualizar_registros(int pid, t_registros *registros_actualizados);
 void responder_instruccion(int conexion);
+t_proceso *obtener_proceso(int pid);
 char *obtener_instruccion(int pid, uint32_t pc);
+
+/*---------------------------------------------------MEMORY STICK-------------------------------------------------------------*/
 void *atender_memory_stick(void *conexion);
-void recibir_operaciones_ms(int conexion);
-int obtener_direccion_fisica();
+void notificar_aumento_memoria(); 
 void actualizar_hueco(int base_nuevo_ms, int tamanio_nuevo_ms);
+int obtener_direccion_fisica();
+void recibir_operaciones_ms(int conexion);
+void notificar_memoria_corrupta();
 int obtener_tamanio_total_ms();
-char *leer_contenido(int direccion_fisica, int tamanio);
-void escribir_contenido(int direccion_fisica, int tamanio, char *datos);
-void mover_datos_fisicos(int base_vieja, int base_nueva, int tamanio);
+
+/*---------------------------------------------------SWAP-------------------------------------------------------------*/
 void *atender_swap(void *arg);
 void recibir_operaciones_swap();
-void notificar_memoria_corrupta();
-void notificar_aumento_memoria(int tamanio);
-void responder_mem_free();
-void finalizar_proceso();
-bool hay_hueco_suficiente(int tamanio);
-char *solicitar_lectura_ms(t_memory_stick *ms, int dir_local, int bytes_leer);
-void solicitar_escritura_ms(t_memory_stick *ms, int dir_local, int bytes_escribir, char *datos_a_escribir);
-int obtener_memoria_proceso(int pid);
-bool hay_espacio(int bytes);
