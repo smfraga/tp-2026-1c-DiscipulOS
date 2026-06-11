@@ -297,12 +297,14 @@ bool hay_espacio(int bytes)
 void responder_lectura_memoria()
 {
 	t_list *paquete = recibir_paquete(conexion_ks);
-	int direccion_fisica = *(int *)list_get(paquete, 0);
-	int tamanio = *(int *)list_get(paquete, 1);
+	int pid = *(int *)list_get(paquete, 0);
+	int direccion_fisica = *(int *)list_get(paquete, 1);
+	int tamanio = *(int *)list_get(paquete, 2);
 
 	char *contenido = leer_contenido(direccion_fisica, tamanio);
 
 	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_LECTURA_MEMORIA);
+	agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
 	agregar_a_paquete(nuevo_paquete, contenido, tamanio);
 	enviar_paquete(nuevo_paquete, conexion_ks);
 
@@ -423,9 +425,11 @@ t_memory_stick *obtener_memory_stick(int direccion_fisica)
 void responder_escritura_memoria()
 {
 	t_list *paquete = recibir_paquete(conexion_ks);
-	int direccion_fisica = *(int *)list_get(paquete, 0);
-	int tamanio = *(int *)list_get(paquete, 1);
-	char *datos = (char *)list_get(paquete, 2);
+
+	int pid = *(int *)list_get(paquete, 0);
+	int direccion_fisica = *(int *)list_get(paquete, 1);
+	int tamanio = *(int *)list_get(paquete, 2);
+	char *datos = (char *)list_get(paquete, 3);
 
 	bool respuesta = escribir_contenido(direccion_fisica, tamanio, datos);
 	if (!respuesta)
@@ -434,6 +438,7 @@ void responder_escritura_memoria()
 	}
 
 	t_paquete *nuevo_paquete = crear_paquete(CONFIRMACION_ESCRITURA);
+	agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
 	agregar_a_paquete(nuevo_paquete, &respuesta, sizeof(bool));
 	enviar_paquete(nuevo_paquete, conexion_ks);
 
@@ -539,6 +544,7 @@ void responder_mem_alloc()
 	}
 
 	t_paquete *paquete_nuevo = crear_paquete(RESPUESTA_MEM_ALLOC);
+	agregar_a_paquete(paquete_nuevo, &pid, sizeof(int));
 	enviar_paquete(paquete_nuevo, conexion_ks);
 
 	eliminar_paquete(paquete_nuevo);
@@ -911,6 +917,7 @@ void responder_mem_free()
 	crear_nuevo_hueco(base_liberar, tam_liberar);
 
 	t_paquete *paquete_respuesta = crear_paquete(CONFIRMACION_MEM_FREE);
+	agregar_a_paquete(paquete_respuesta, &pid, sizeof(int));
 	enviar_paquete(paquete_respuesta, conexion_ks);
 
 	eliminar_paquete(paquete_respuesta);

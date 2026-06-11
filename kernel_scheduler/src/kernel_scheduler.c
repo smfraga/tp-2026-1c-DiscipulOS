@@ -515,19 +515,15 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 	}
 	case STDIN:
 	{
-		// 1. Recibimos los datos de la CPU y limpiamos el socket
-		// Asumo que el registro de dirección y tamaño son uint32_t o int, castealo según cómo lo mandes
-		uint32_t direccion_logica = *(uint32_t *)list_get(paquete, 2);
+		uint32_t direccion_fisica = *(uint32_t *)list_get(paquete, 2);
 		uint32_t tamanio_a_leer = *(uint32_t *)list_get(paquete, 3);
 		list_destroy_and_destroy_elements(paquete, free);
 
-		// 2. Liberamos la CPU para que atienda otro proceso
 		t_proceso *proceso_stdin = liberar_cpu_y_obtener_proceso(id_cpu);
 		sem_post(&sem_cpus_libres);
 
-		// 3. Cambiamos el estado y tiramos los logs obligatorios de la cátedra
 		proceso_stdin->estado = BLOCK;
-		log_info(logger, "## (%d) - Solicitó syscall: T_STDIN", proceso_stdin->pid);
+		log_info(logger, "## (%d) - Solicitó syscall: STDIN", proceso_stdin->pid);
 		log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", proceso_stdin->pid);
 
 		pthread_mutex_lock(&mutex_estado_block);
@@ -536,30 +532,31 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 
 		t_args_suspension *args_suspension = malloc(sizeof(t_args_suspension));
 		args_suspension->pid = proceso_stdin->pid;
-
 		pthread_t hilo_suspension;
 		pthread_create(&hilo_suspension, NULL, hilo_cronometro_suspension, args_suspension);
 		pthread_detach(hilo_suspension);
 
-		// --- PRÓXIMAMENTE: Lógica de T_STDIN ---
-		// Paso A: Mandar paquete a la interfaz IO correspondiente con el tamaño a leer.
-		// Paso B: Esperar que el hilo de IO reciba el texto tipeado por el usuario.
-		// Paso C: Mandar paquete a Kernel Memory para escribir ese texto en 'direccion_logica'.
-		// Paso D: Al recibir el OK de memoria, pasar el proceso a READY y hacer sem_post(&sem_ready).
+		// STDIN: Pedimos la info al usuario PRIMERO.
+		t_peticion_io *peticion = malloc(sizeof(t_peticion_io));
+		peticion->proceso = proceso_stdin;
+		peticion->operacion = STDIN;
+		peticion->direccion_fisica = direccion_fisica;
+		peticion->tamanio = tamanio_a_leer;
+		peticion->texto_a_imprimir = NULL;
+
+		mandar_o_encolar_io(peticion);
 		break;
 	}
+
 	case STDOUT:
 	{
-		// 1. Recibimos los datos de la CPU y limpiamos el socket
 		uint32_t direccion_logica = *(uint32_t *)list_get(paquete, 2);
 		uint32_t tamanio_a_imprimir = *(uint32_t *)list_get(paquete, 3);
 		list_destroy_and_destroy_elements(paquete, free);
 
-		// 2. Liberamos la CPU para que atienda otro proceso
 		t_proceso *proceso_stdout = liberar_cpu_y_obtener_proceso(id_cpu);
 		sem_post(&sem_cpus_libres);
 
-		// 3. Cambiamos el estado y tiramos los logs obligatorios de la cátedra
 		proceso_stdout->estado = BLOCK;
 		log_info(logger, "## (%d) - Solicitó syscall: STDOUT", proceso_stdout->pid);
 		log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", proceso_stdout->pid);
@@ -570,16 +567,21 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 
 		t_args_suspension *args_suspension = malloc(sizeof(t_args_suspension));
 		args_suspension->pid = proceso_stdout->pid;
-
 		pthread_t hilo_suspension;
 		pthread_create(&hilo_suspension, NULL, hilo_cronometro_suspension, args_suspension);
 		pthread_detach(hilo_suspension);
 
-		// --- PRÓXIMAMENTE: Lógica de STDOUT ---
-		// Paso A: Mandar paquete a Kernel Memory pidiendo 'tamanio_a_imprimir' bytes desde 'direccion_logica'.
-		// Paso B: Esperar que Kernel Memory conteste con la cadena de texto.
-		// Paso C: Mandar paquete a la interfaz IO con ese texto para que lo muestre por pantalla.
-		// Paso D: Al recibir el OK de la IO, pasar el proceso a READY y hacer sem_post(&sem_ready).
+		// STDOUT: Pedimos la info a KM PRIMERO. (Golsho y Shirly deben atajar PID + Dir + Tamaño)
+		t_paquete *paquete_km = crear_paquete(SOLICITUD_LECTURA_MEMORIA);
+		agregar_a_paquete(paquete_km, &(proceso_stdout->pid), sizeof(int));
+		agregar_a_paquete(paquete_km, &direccion_logica, sizeof(uint32_t));
+		agregar_a_paquete(paquete_km, &tamanio_a_imprimir, sizeof(uint32_t));
+
+		pthread_mutex_lock(&mutex_conexion_memory);
+		enviar_paquete(paquete_km, conexion_kernel_memory);
+		pthread_mutex_unlock(&mutex_conexion_memory);
+		eliminar_paquete(paquete_km);
+
 		break;
 	}
 	case MUTEX_CREATE:
@@ -753,6 +755,47 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		sem_post(&sem_ready); // Avisamos que el liberador volvió a la fila
 
 		list_destroy_and_destroy_elements(paquete, free);
+		break;
+	}
+	case MEM_ALLOC:
+	{
+		// Posición 2: ID Segmento | Posición 3: Tamaño
+		int id_segmento = *(int *)list_get(paquete, 2);
+		int tamanio = *(int *)list_get(paquete, 3);
+		list_destroy_and_destroy_elements(paquete, free);
+
+		log_info(logger, "## (%d) - Solicitó syscall: MEM_ALLOC", pid);
+
+		// Retención de CPU: No liberamos ni avisamos al PCP.
+		t_paquete *paquete_km = crear_paquete(SOLICITUD_MEM_ALLOC);
+		agregar_a_paquete(paquete_km, &pid, sizeof(int));
+		agregar_a_paquete(paquete_km, &id_segmento, sizeof(int));
+		agregar_a_paquete(paquete_km, &tamanio, sizeof(int));
+
+		pthread_mutex_lock(&mutex_conexion_memory);
+		enviar_paquete(paquete_km, conexion_kernel_memory);
+		pthread_mutex_unlock(&mutex_conexion_memory);
+
+		eliminar_paquete(paquete_km);
+		break;
+	}
+	case MEM_FREE:
+	{
+		// Posición 0: Syscall | Posición 1: PID | Posición 2: ID Segmento
+		int id_segmento = *(int *)list_get(paquete, 2);
+		list_destroy_and_destroy_elements(paquete, free);
+
+		log_info(logger, "## (%d) - Solicitó syscall: MEM_FREE", pid);
+
+		t_paquete *paquete_km = crear_paquete(SOLICITUD_MEM_FREE);
+		agregar_a_paquete(paquete_km, &pid, sizeof(int));
+		agregar_a_paquete(paquete_km, &id_segmento, sizeof(int));
+
+		pthread_mutex_lock(&mutex_conexion_memory);
+		enviar_paquete(paquete_km, conexion_kernel_memory);
+		pthread_mutex_unlock(&mutex_conexion_memory);
+
+		eliminar_paquete(paquete_km);
 		break;
 	}
 	case PROCESO_DESALOJADO:
@@ -1041,6 +1084,155 @@ void *escuchar_kernel_memory(void *arg)
 
 			// 4. Volvemos a disparar el ciclo (se frena solo cuando el índice llega al final de la cola)
 			evaluar_des_suspension();
+			break;
+		}
+		case RESPUESTA_MEM_ALLOC:
+		case CONFIRMACION_MEM_FREE:
+		{
+			// 1. Extraemos el PID que KM nos devuelve
+			t_list *paquete = recibir_paquete(conexion_kernel_memory);
+			int pid_aprobado = *(int *)list_get(paquete, 0);
+			list_destroy_and_destroy_elements(paquete, free);
+
+			int conexion_cpu_retenida = -1;
+
+			// 2. Buscamos qué socket de CPU tiene secuestrado a este PID
+			pthread_mutex_lock(&mutex_lista_cpu);
+			for (int i = 0; i < list_size(lista_conexiones_cpu); i++)
+			{
+				conexion_cpu *cpu = list_get(lista_conexiones_cpu, i);
+				if (cpu->ocupada && cpu->proceso_actual != NULL && cpu->proceso_actual->pid == pid_aprobado)
+				{
+					conexion_cpu_retenida = cpu->conexion;
+					break; // Encontramos la CPU, cortamos la búsqueda
+				}
+			}
+			pthread_mutex_unlock(&mutex_lista_cpu);
+
+			// 3. Puenteamos al PCP y le mandamos EJECUTAR_PROCESO directo a esa CPU
+			if (conexion_cpu_retenida != -1)
+			{
+				log_info(logger, "Syscall de memoria (Alloc/Free) finalizada para PID %d. Reanudando ejecución...", pid_aprobado);
+				t_paquete *paquete_ejecutar = crear_paquete(EJECUTAR_PROCESO);
+
+				// La CPU espera recibir el PID a ejecutar
+				agregar_a_paquete(paquete_ejecutar, &pid_aprobado, sizeof(int));
+
+				enviar_paquete(paquete_ejecutar, conexion_cpu_retenida);
+				eliminar_paquete(paquete_ejecutar);
+			}
+			else
+			{
+				log_error(logger, "Se recibió confirmación de memoria para PID %d pero no está en ninguna CPU.", pid_aprobado);
+			}
+			break;
+		}
+		case RESPUESTA_LECTURA_MEMORIA: // Viene como respuesta a la petición del STDOUT
+		{
+			t_list *paquete = recibir_paquete(conexion_kernel_memory);
+
+			int pid_lectura = *(int *)list_get(paquete, 0);
+			char *texto_leido = string_duplicate((char *)list_get(paquete, 1));
+
+			list_destroy_and_destroy_elements(paquete, free);
+
+			t_proceso *proc = NULL;
+
+			// Lo buscamos en BLOCK
+			pthread_mutex_lock(&mutex_estado_block);
+			for (int i = 0; i < list_size(estado_block); i++)
+			{
+				t_proceso *p_temp = list_get(estado_block, i);
+				if (p_temp->pid == pid_lectura)
+				{
+					proc = p_temp;
+					break;
+				}
+			}
+			pthread_mutex_unlock(&mutex_estado_block);
+
+			// Si no está, es porque se suspendió por timeout. Lo buscamos en SUSP_BLOCK
+			if (proc == NULL)
+			{
+				pthread_mutex_lock(&mutex_estado_susp_block);
+				for (int i = 0; i < list_size(estado_susp_block); i++)
+				{
+					t_proceso *p_temp = list_get(estado_susp_block, i);
+					if (p_temp->pid == pid_lectura)
+					{
+						proc = p_temp;
+						break;
+					}
+				}
+				pthread_mutex_unlock(&mutex_estado_susp_block);
+			}
+
+			// Ya tenemos la info de la RAM, ahora sí armamos la petición para el Módulo IO
+			if (proc != NULL)
+			{
+				t_peticion_io *peticion = malloc(sizeof(t_peticion_io));
+				peticion->proceso = proc;
+				peticion->operacion = STDOUT;
+				peticion->texto_a_imprimir = texto_leido; // Guardamos el texto
+
+				mandar_o_encolar_io(peticion);
+			}
+			else
+			{
+				free(texto_leido); // Evitamos memory leaks si el proceso justo murió
+			}
+			break;
+		}
+		case CONFIRMACION_ESCRITURA:
+		{
+			t_list *paquete = recibir_paquete(conexion_kernel_memory);
+
+			int pid_escritura = *(int *)list_get(paquete, 0);
+			bool escritura_ok = *(bool *)list_get(paquete, 1);
+
+			list_destroy_and_destroy_elements(paquete, free);
+
+			if (!escritura_ok)
+			{
+				log_error(logger, "Kernel Memory reportó un error al escribir el STDIN del PID: %d", pid_escritura);
+				// Si la cátedra te pide abortar el proceso por SegFault, acá deberías mandarlo a EXIT.
+				// Por ahora lo logueamos.
+			}
+
+			t_proceso *proc = NULL;
+
+			pthread_mutex_lock(&mutex_estado_block);
+			for (int i = 0; i < list_size(estado_block); i++)
+			{
+				t_proceso *p_temp = list_get(estado_block, i);
+				if (p_temp->pid == pid_escritura)
+				{
+					proc = p_temp;
+					break;
+				}
+			}
+			pthread_mutex_unlock(&mutex_estado_block);
+
+			if (proc == NULL)
+			{
+				pthread_mutex_lock(&mutex_estado_susp_block);
+				for (int i = 0; i < list_size(estado_susp_block); i++)
+				{
+					t_proceso *p_temp = list_get(estado_susp_block, i);
+					if (p_temp->pid == pid_escritura)
+					{
+						proc = p_temp;
+						break;
+					}
+				}
+				pthread_mutex_unlock(&mutex_estado_susp_block);
+			}
+
+			// Memoria ya guardó el texto tipeado por teclado. Despertamos al proceso.
+			if (proc != NULL)
+			{
+				gestionar_fin_de_io(proc);
+			}
 			break;
 		}
 		case -1:
@@ -1356,13 +1548,13 @@ void recibir_respuestas_io(int socket)
 			char *texto_leido = (char *)list_get(paquete_respuesta, 1);
 
 			// 1. Rescatamos la dirección lógica y el tamaño de nuestra orden de trabajo
-			uint32_t dir_logica = io_actual->peticion_actual->direccion_logica;
+			uint32_t dir_fisica = io_actual->peticion_actual->direccion_fisica;
 			int tam_a_escribir = io_actual->peticion_actual->tamanio;
 
 			// 2. Le pedimos a Kernel Memory que escriba el texto[cite: 18]
 			t_paquete *paquete_km = crear_paquete(SOLICITUD_ESCRITURA_MEMORIA);
 			agregar_a_paquete(paquete_km, &(proceso_trabajando->pid), sizeof(int));
-			agregar_a_paquete(paquete_km, &dir_logica, sizeof(uint32_t));
+			agregar_a_paquete(paquete_km, &dir_fisica, sizeof(uint32_t));
 			agregar_a_paquete(paquete_km, &tam_a_escribir, sizeof(int));
 			agregar_a_paquete(paquete_km, texto_leido, tam_a_escribir);
 
@@ -1454,7 +1646,15 @@ void mandar_o_encolar_io(t_peticion_io *nueva_peticion)
 		{
 			agregar_a_paquete(paquete_io, &(nueva_peticion->tamanio), sizeof(int));
 		}
-		// STDOUT tiene un paso extra porque primero hay que pedirle a KM el string, lo vemos luego.
+		else if ((int)nueva_peticion->operacion == STDOUT)
+		{
+			// Sumamos 1 para enviar el caracter nulo '\0' y evitar basura en el Módulo IO
+			int tamanio_texto = strlen(nueva_peticion->texto_a_imprimir) + 1;
+			agregar_a_paquete(paquete_io, nueva_peticion->texto_a_imprimir, tamanio_texto);
+
+			// Liberamos la memoria del texto ahora que ya está en el stream del paquete
+			free(nueva_peticion->texto_a_imprimir);
+		}
 
 		enviar_paquete(paquete_io, io_destino->conexion);
 		eliminar_paquete(paquete_io);
@@ -1489,7 +1689,15 @@ void despachar_siguiente_peticion_io(conexion_io *io)
 		{
 			agregar_a_paquete(paquete_io, &(siguiente->tamanio), sizeof(int));
 		}
-		// (STDOUT lo vemos después)
+		else if ((int)siguiente->operacion == STDOUT)
+		{
+			// Replicamos la misma lógica de STDOUT para el que sale de la cola
+			int tamanio_texto = strlen(siguiente->texto_a_imprimir) + 1;
+			agregar_a_paquete(paquete_io, siguiente->texto_a_imprimir, tamanio_texto);
+
+			// Liberamos la memoria del texto
+			free(siguiente->texto_a_imprimir);
+		}
 
 		enviar_paquete(paquete_io, io->conexion);
 		eliminar_paquete(paquete_io);

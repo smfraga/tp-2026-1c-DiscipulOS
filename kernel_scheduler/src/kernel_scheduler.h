@@ -78,8 +78,9 @@ typedef struct
     t_proceso *proceso;
     op_code operacion;
     int tiempo_sleep;
-    uint32_t direccion_logica;
+    uint32_t direccion_fisica;
     int tamanio;
+    char* texto_a_imprimir;
 } t_peticion_io;
 
 typedef struct

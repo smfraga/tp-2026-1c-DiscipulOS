@@ -88,7 +88,6 @@ void escuchar_kernel_scheduler(int conexion, t_tipo_io tipo)
         }
         case STDIN:
         {
-
             t_list *paquete = recibir_paquete(conexion);
             int pid = *(int *)list_get(paquete, 0);
             int tamanio_a_leer = *(int *)list_get(paquete, 1);
@@ -98,6 +97,13 @@ void escuchar_kernel_scheduler(int conexion, t_tipo_io tipo)
             char *prompt = string_from_format("## PID: %d - Ingrese %d caracteres: ", pid, tamanio_a_leer);
             char *linea_leida = readline(prompt);
             free(prompt);
+
+            // --- DEFENSA CONTRA CTRL+D (EOF) ---
+            if (linea_leida == NULL)
+            {
+                linea_leida = string_new(); // Le asignamos una cadena vacía "" para que no rompa
+            }
+            // -----------------------------------
 
             char *texto_formateado = malloc(tamanio_a_leer);
             memset(texto_formateado, '\0', tamanio_a_leer);
