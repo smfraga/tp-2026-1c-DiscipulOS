@@ -254,6 +254,7 @@ void responder_espacio_memoria()
 	bool resultado = hay_espacio(memoria_proceso);
 
 	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_ESPACIO_MEMORIA);
+	agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
 	agregar_a_paquete(nuevo_paquete, &resultado, sizeof(bool));
 	enviar_paquete(nuevo_paquete, conexion_ks);
 

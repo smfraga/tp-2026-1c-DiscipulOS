@@ -46,7 +46,6 @@ typedef enum
     FIN_QUANTUM,
     SYSCALL,
     SEG_FAULT,
-    DESALOJO_COMPACTACION,
 
     // MEMORY STICK - CPU - KERNEL MEMORY - KERNEL SCHEDULER
     SOLICITUD_LECTURA_MEMORIA,
@@ -82,11 +81,9 @@ typedef enum
     PETICION_COMPACTACION, // KM le manda al KS la peticion de compactacion
     FIN_COMPACTACION,  // KM le avisa al KS que finalizo la compactacion
     EJECUTAR_COMPACTACION,  // este manda KS a KM cuando las CPU estan vacías y puede iniciar la compactacion.
-    
-    OK_ESPACIO_MEMORIA,   // la respuesta de des suspender proceso. aca me tenes q mandar el PID. 
-    ERROR_OUT_OF_MEMORY, // LO CONTRARIO A OK ESPACIO MEMORIA
-    // Pone RESPUESTA_DES_SUSPENDER_PROCESO ???
-    // Ademas tenes que trabajarlo en otro while, no en escuchar_kernel_memory ???
+    DESALOJO_COMPACTACION,
+ //   OK_ESPACIO_MEMORIA,   // la respuesta de des suspender proceso. aca me tenes q mandar el PID. 
+ //   ERROR_OUT_OF_MEMORY, // LO CONTRARIO A OK ESPACIO MEMORIA
     
     SOLICITUD_MEM_FREE,
     CONFIRMACION_MEM_FREE,
@@ -130,7 +127,8 @@ typedef enum
     STDIN,
     INIT_PROC,
     EXIT,
-    ERROR
+    ERROR,
+    PROCESO_DESALOJADO
 } cod_instruccion;
 
 typedef struct

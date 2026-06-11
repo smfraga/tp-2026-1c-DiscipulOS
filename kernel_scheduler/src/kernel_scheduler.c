@@ -755,6 +755,31 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		list_destroy_and_destroy_elements(paquete, free);
 		break;
 	}
+	case PROCESO_DESALOJADO:
+	{
+		// 1. Limpiamos el socket recibiendo el paquete (CPU te manda el PID adentro)
+		paquete = recibir_paquete(conexion);
+		list_destroy_and_destroy_elements(paquete, free);
+
+		// 2. Desvinculamos al proceso de la butaca de la CPU
+		t_proceso *proceso_desalojado = liberar_cpu_y_obtener_proceso(id_cpu);
+
+		// 3. ¡Habilitamos la CPU para el próximo cliente y destrabamos el hilo de compactación!
+		sem_post(&sem_cpus_libres);
+
+		proceso_desalojado->estado = READY;
+		log_info(logger, "## (%d) Pasa del estado EXEC al estado READY (Desalojo por Compactación)", proceso_desalojado->pid);
+
+		// 4. ATENCIÓN: Van al PRINCIPIO de la cola de READY por requerimiento de la cátedra
+		pthread_mutex_lock(&mutex_estado_ready);
+		list_add_in_index(estado_ready, 0, proceso_desalojado);
+		pthread_mutex_unlock(&mutex_estado_ready);
+
+		// 5. ¡Tocamos la campana! Le avisamos al PCP que hay un proceso esperando
+		sem_post(&sem_ready);
+
+		break;
+	}
 	default:
 		log_warning(logger, "El Kernel recibió la instrucción %d que no es una Syscall. Ignorando.", syscall);
 		break;
@@ -787,11 +812,7 @@ void *escuchar_kernel_memory(void *arg)
 
 			break;
 		}
-		case RESPUESTA_ESPACIO_MEMORIA:
-		{
-			// Otra operación que tenés en tu hello.h
-			break;
-		}
+
 		case MEMORIA_CORRUPTA:
 		{
 			log_error(logger, "¡Catástrofe! Kernel Memory reportó corrupción de memoria (BSOD)");
@@ -920,53 +941,105 @@ void *escuchar_kernel_memory(void *arg)
 			evaluar_des_suspension();
 			break;
 		}
-		case OK_ESPACIO_MEMORIA:
-		{
-			// Recibimos la confirmación con el PID que logró entrar
-			t_list *paquete = recibir_paquete(conexion_kernel_memory); 
-			int pid_aprobado = *(int *)list_get(paquete, 0);
-			list_destroy_and_destroy_elements(paquete, free);
-
-			t_proceso *p = NULL;
-
-			// Lo buscamos y lo sacamos de la lista de suspendidos
-			pthread_mutex_lock(&mutex_estado_susp_ready);
-			for (int i = 0; i < list_size(estado_susp_ready); i++)
-			{
-				t_proceso *proc_temp = list_get(estado_susp_ready, i);
-				if (proc_temp->pid == pid_aprobado)
+			/*	case OK_ESPACIO_MEMORIA:
 				{
-					p = list_remove(estado_susp_ready, i);
+					// Recibimos la confirmación con el PID que logró entrar
+					t_list *paquete = recibir_paquete(conexion_kernel_memory);
+					int pid_aprobado = *(int *)list_get(paquete, 0);
+					list_destroy_and_destroy_elements(paquete, free);
+
+					t_proceso *p = NULL;
+
+					// Lo buscamos y lo sacamos de la lista de suspendidos
+					pthread_mutex_lock(&mutex_estado_susp_ready);
+					for (int i = 0; i < list_size(estado_susp_ready); i++)
+					{
+						t_proceso *proc_temp = list_get(estado_susp_ready, i);
+						if (proc_temp->pid == pid_aprobado)
+						{
+							p = list_remove(estado_susp_ready, i);
+							break;
+						}
+					}
+					pthread_mutex_unlock(&mutex_estado_susp_ready);
+
+					// Si lo encontramos, lo pasamos a READY
+					if (p != NULL)
+					{
+						p->estado = READY;
+						log_info(logger, "## (%d) Pasa del estado SUSP_READY al estado READY", p->pid);
+
+						pthread_mutex_lock(&mutex_estado_ready);
+						list_add(estado_ready, p);
+						pthread_mutex_unlock(&mutex_estado_ready);
+
+						sem_post(&sem_ready); // Despertamos al PCP
+					}
+
+					evaluar_des_suspension();
 					break;
 				}
-			}
-			pthread_mutex_unlock(&mutex_estado_susp_ready);
+				case ERROR_OUT_OF_MEMORY:
+				{
+					t_list *paquete = recibir_paquete(conexion_kernel_memory);
+					list_destroy_and_destroy_elements(paquete, free);
 
-			// Si lo encontramos, lo pasamos a READY
-			if (p != NULL)
-			{
-				p->estado = READY;
-				log_info(logger, "## (%d) Pasa del estado SUSP_READY al estado READY", p->pid);
-
-				pthread_mutex_lock(&mutex_estado_ready);
-				list_add(estado_ready, p);
-				pthread_mutex_unlock(&mutex_estado_ready);
-
-				sem_post(&sem_ready); // Despertamos al PCP
-			}
-
-			evaluar_des_suspension();
-			break;
-		}
-		case ERROR_OUT_OF_MEMORY:
+					// El proceso actual no entra (ya sea por falta total de RAM o por fragmentación).
+					// Como no podemos compactar por un proceso suspendido, simplemente lo ignoramos por ahora
+					// e incrementamos el índice para intentar con el siguiente proceso de la lista.
+					indice_des_suspension++;
+					evaluar_des_suspension();
+					break;
+				} */
+		case RESPUESTA_ESPACIO_MEMORIA:
 		{
-			t_list *paquete = recibir_paquete(conexion_kernel_memory);
+			// 1. Extraemos el PID y el booleano en el orden en que los empaquetó KM
+			t_list *paquete = recibir_paquete(conexion_kernel_memory); // o conexion, según tu variable
+			int pid_recibido = *(int *)list_get(paquete, 0);
+			bool hay_espacio = *(bool *)list_get(paquete, 1);
 			list_destroy_and_destroy_elements(paquete, free);
 
-			// El proceso actual no entra (ya sea por falta total de RAM o por fragmentación).
-			// Como no podemos compactar por un proceso suspendido, simplemente lo ignoramos por ahora
-			// e incrementamos el índice para intentar con el siguiente proceso de la lista.
-			indice_des_suspension++;
+			if (hay_espacio)
+			{
+				t_proceso *p = NULL;
+
+				// 2. Buscamos el proceso de forma segura por su PID
+				pthread_mutex_lock(&mutex_estado_susp_ready);
+				for (int i = 0; i < list_size(estado_susp_ready); i++)
+				{
+					t_proceso *proc_temp = list_get(estado_susp_ready, i);
+					if (proc_temp->pid == pid_recibido)
+					{
+						p = list_remove(estado_susp_ready, i);
+						break; // Cortamos porque ya lo encontramos y sacamos
+					}
+				}
+				pthread_mutex_unlock(&mutex_estado_susp_ready);
+
+				// 3. Si lo encontramos, lo mandamos a READY
+				if (p != NULL)
+				{
+					p->estado = READY;
+					log_info(logger, "## (%d) Pasa del estado SUSP_READY al estado READY", p->pid);
+
+					pthread_mutex_lock(&mutex_estado_ready);
+					list_add(estado_ready, p);
+					pthread_mutex_unlock(&mutex_estado_ready);
+
+					sem_post(&sem_ready); // ¡Campanazo al PCP!
+				}
+
+				// NO incrementamos indice_des_suspension porque al remover el proceso,
+				// el que le seguía tomó su lugar en la lista.
+			}
+			else
+			{
+				// ERROR / FRAGMENTACIÓN: No hay espacio para este PID.
+				// Avanzamos el marcapáginas para intentar rescatar al siguiente de la cola.
+				indice_des_suspension++;
+			}
+
+			// 4. Volvemos a disparar el ciclo (se frena solo cuando el índice llega al final de la cola)
 			evaluar_des_suspension();
 			break;
 		}
@@ -1599,7 +1672,7 @@ void evaluar_des_suspension()
 
 	pthread_mutex_unlock(&mutex_estado_susp_ready);
 
-	t_paquete *paquete = crear_paquete(DES_SUSPENDER_PROCESO);
+	t_paquete *paquete = crear_paquete(CONSULTA_ESPACIO_MEMORIA);
 	agregar_a_paquete(paquete, &pid_a_evaluar, sizeof(int));
 
 	pthread_mutex_lock(&mutex_conexion_memory);
