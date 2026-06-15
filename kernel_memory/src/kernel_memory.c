@@ -19,11 +19,9 @@ int cantidad_bloques_swap;
 bool *bitmap_swap;
 pthread_mutex_t mutex_bitmap_swap;
 sem_t sem_respuesta_swap;
-sem_t sem_compactacion;
-char *buffer_lectura_swap = NULL;
 sem_t sem_escritura_ms;
-sem_t sem_lectura_ms;
-char *buffer_lectura_ms;
+char *buffer_lectura_swap = NULL;
+t_alloc_pendiente alloc_pendiente = { .esta_pendiente = false };
 
 /*---------------------------------------------------MAIN-------------------------------------------------------------*/
 
@@ -35,11 +33,7 @@ int main(int argc, char *argv[])
 	pthread_mutex_init(&mutex_lista_procesos, NULL);
 	pthread_mutex_init(&mutex_memoria_fisica, NULL);
 	sem_init(&sem_respuesta_swap, 0, 0);
-	sem_init(&sem_compactacion, 0, 0);
-	sem_init(&sem_lectura_ms, 0, 0);
 	sem_init(&sem_escritura_ms, 0, 0);
-
-	buffer_lectura_swap = malloc(sizeof(char));
 
 	char *puerto;
 	char *archivo_config = argv[1];
@@ -65,20 +59,21 @@ int main(int argc, char *argv[])
 	config_destroy(config);
 
 	list_destroy_and_destroy_elements(lista_memory_sticks, free);
-	list_destroy_and_destroy_elements(lista_procesos, free);
 	list_destroy_and_destroy_elements(lista_huecos, free);
 	list_destroy_and_destroy_elements(tabla_segmentos, free);
 
 	pthread_mutex_destroy(&mutex_lista_procesos);
 	pthread_mutex_destroy(&mutex_memoria_fisica);
 	pthread_mutex_destroy(&mutex_bitmap_swap);
+
 	sem_destroy(&sem_respuesta_swap);
-	sem_destroy(&sem_compactacion);
-	sem_destroy(&sem_lectura_ms);
 	sem_destroy(&sem_escritura_ms);
+
 	free(bitmap_swap);
 	free(buffer_lectura_swap);
-	free(buffer_lectura_ms);
+
+	// Destruimos los procesos que quedaron activos
+	list_destroy_and_destroy_elements(lista_procesos, (void*)destruir_proceso_total);
 
 	return 0;
 }
@@ -188,7 +183,7 @@ void recibir_operaciones_ks()
 			break;
 
 		case EJECUTAR_COMPACTACION:
-			sem_post(&sem_compactacion);
+			ejecutar_compactacion();
 			break;
 
 		default:
@@ -331,7 +326,9 @@ void responder_lectura_memoria()
 	int direccion_fisica = *(int *)list_get(paquete, 1);
 	int tamanio = *(int *)list_get(paquete, 2);
 
+	pthread_mutex_lock(&mutex_memoria_fisica);
 	char *contenido = leer_contenido(direccion_fisica, tamanio);
+	pthread_mutex_unlock(&mutex_memoria_fisica);
 
 	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_LECTURA_MEMORIA);
 	agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
@@ -352,20 +349,15 @@ char *leer_contenido(int direccion_fisica, int tamanio_leer)
 
 	while (bytes_restantes_leer > 0)
 	{
-		pthread_mutex_lock(&mutex_memoria_fisica);
-
 		t_memory_stick *ms_elegido = obtener_memory_stick(dir_actual);
 		if (ms_elegido == NULL)
 		{
-			pthread_mutex_unlock(&mutex_memoria_fisica);
 			free(buffer_final);
 			return NULL;
 		}
 
 		int base_ms = ms_elegido->direccion_fisica;
 		int tam_ms = ms_elegido->tamanio;
-
-		pthread_mutex_unlock(&mutex_memoria_fisica);
 
 		int dir_local = dir_actual - base_ms;
 		int bytes_restantes_ms = tam_ms - dir_local;
@@ -380,6 +372,8 @@ char *leer_contenido(int direccion_fisica, int tamanio_leer)
 			bytes_leer = bytes_restantes_ms;
 		}
 
+		pthread_mutex_lock(&ms_elegido->mutex_ms);
+
 		// Se envia la solicitud de lectura al ms
 		t_paquete *paquete = crear_paquete(SOLICITUD_LECTURA_MEMORIA);
 		agregar_a_paquete(paquete, &dir_local, sizeof(int));
@@ -388,8 +382,10 @@ char *leer_contenido(int direccion_fisica, int tamanio_leer)
 		eliminar_paquete(paquete);
 
 		// Se espera a la respuesta y se guarda en el buffer final
-		sem_wait(&sem_lectura_ms);
-		memcpy(buffer_final + offset_buffer_final, buffer_lectura_ms, bytes_leer);
+		sem_wait(&ms_elegido->sem_lectura);
+		memcpy(buffer_final + offset_buffer_final, ms_elegido->buffer_lectura, bytes_leer);
+
+		pthread_mutex_unlock(&ms_elegido->mutex_ms);
 
 		bytes_restantes_leer -= bytes_leer;
 		dir_actual += bytes_leer;
@@ -434,7 +430,9 @@ void responder_escritura_memoria()
 	int tamanio = *(int *)list_get(paquete, 2);
 	char *datos = (char *)list_get(paquete, 3);
 
+	pthread_mutex_lock(&mutex_memoria_fisica);
 	escribir_contenido(direccion_fisica, tamanio, datos);
+	pthread_mutex_unlock(&mutex_memoria_fisica);
 
 	t_paquete *nuevo_paquete = crear_paquete(CONFIRMACION_ESCRITURA);
 	agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
@@ -452,14 +450,10 @@ void escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos)
 
 	while (bytes_restantes_escribir > 0)
 	{
-		pthread_mutex_lock(&mutex_memoria_fisica);
-
 		t_memory_stick *ms_elegido = obtener_memory_stick(dir_actual);
 
 		int base_ms = ms_elegido->direccion_fisica;
 		int tam_ms = ms_elegido->tamanio;
-
-		pthread_mutex_unlock(&mutex_memoria_fisica);
 
 		int dir_local = dir_actual - base_ms;
 		int bytes_restantes_ms = tam_ms - dir_local;
@@ -505,36 +499,88 @@ void responder_mem_alloc()
 
 	if (buscar_segmento(tabla_segmentos_proceso, id) != NULL)
 	{
-		alloc_exitoso = agrandar_segmento_existente(tabla_segmentos_proceso, id, tamanio);
+		if (!agrandar_segmento_existente(tabla_segmentos_proceso, id, tamanio))
+		{
+			// Si no se puede agrandar de forma contigua, guardamos pendiente
+			alloc_pendiente.pid = pid;
+			alloc_pendiente.id = id;
+			alloc_pendiente.tamanio = tamanio;
+			alloc_pendiente.esta_pendiente = true;
+
+			// Solicitamos la compactación al KS
+			t_paquete *paquete_comp = crear_paquete(PETICION_COMPACTACION);
+			enviar_paquete(paquete_comp, conexion_ks);
+			eliminar_paquete(paquete_comp);
+		}
+		else
+		{
+			t_paquete *paquete_nuevo = crear_paquete(OK_ESPACIO_MEMORIA);
+			agregar_a_paquete(paquete_nuevo, &pid, sizeof(int));
+			enviar_paquete(paquete_nuevo, conexion_ks);
+			eliminar_paquete(paquete_nuevo);
+		}
 	}
 	else
 	{
-		alloc_exitoso = crear_segmento_nuevo(tabla_segmentos_proceso, id, tamanio);
-		if (alloc_exitoso)
+		if (!crear_segmento_nuevo(tabla_segmentos_proceso, id, tamanio))
 		{
+			// Guardamos el estado pendiente porque requiere compactar
+			alloc_pendiente.pid = pid;
+			alloc_pendiente.id = id;
+			alloc_pendiente.tamanio = tamanio;
+			alloc_pendiente.esta_pendiente = true;
+
+			// Solicitamos la compactación al KS
+			t_paquete *paquete_comp = crear_paquete(PETICION_COMPACTACION);
+			enviar_paquete(paquete_comp, conexion_ks);
+			eliminar_paquete(paquete_comp);
+		}
+		else
+		{
+			t_paquete *paquete_nuevo = crear_paquete(OK_ESPACIO_MEMORIA);
+			agregar_a_paquete(paquete_nuevo, &pid, sizeof(int));
+			enviar_paquete(paquete_nuevo, conexion_ks);
+			eliminar_paquete(paquete_nuevo);
+
 			log_info(logger, "## PID: %d - Segmento Creado %d - Tamaño: %d", pid, id, tamanio);
 		}
 	}
-
-	if (!alloc_exitoso) {
-		log_error(logger, "## PID: %d - Error: Out of Memory al intentar alocar/agrandar segmento %d de tamaño %d", pid, id, tamanio);
-	}
-
-	if (alloc_exitoso)
-	{
-		t_paquete *paquete_nuevo = crear_paquete(OK_ESPACIO_MEMORIA);
-		agregar_a_paquete(paquete_nuevo, &pid, sizeof(int));
-		enviar_paquete(paquete_nuevo, conexion_ks);
-		eliminar_paquete(paquete_nuevo);
-	}
-	else
-	{
-		t_paquete *paquete_nuevo = crear_paquete(ERROR_OUT_OF_MEMORY);
-		agregar_a_paquete(paquete_nuevo, &pid, sizeof(int));
-		enviar_paquete(paquete_nuevo, conexion_ks);
-		eliminar_paquete(paquete_nuevo);
-	}
 	list_destroy_and_destroy_elements(paquete, free);
+}
+
+void ejecutar_compactacion()
+{
+	compactar();
+
+    // Avisamos que finalizó la compactación
+    t_paquete *nuevo_paquete = crear_paquete(FIN_COMPACTACION);
+    enviar_paquete(nuevo_paquete, conexion_ks);
+    eliminar_paquete(nuevo_paquete);
+
+	bool exito = false;
+	if (alloc_pendiente.esta_pendiente)
+	{
+		t_proceso *proceso = obtener_proceso(alloc_pendiente.pid);
+		t_list *tabla_segmentos_proceso = proceso->contexto.segmentos;
+		
+		if (buscar_segmento(tabla_segmentos_proceso, alloc_pendiente.id) != NULL)
+		{
+			exito = agrandar_segmento_existente(tabla_segmentos_proceso, alloc_pendiente.id, alloc_pendiente.tamanio);
+		}
+		else
+		{
+			exito = crear_segmento_nuevo(tabla_segmentos_proceso, alloc_pendiente.id, alloc_pendiente.tamanio);
+			log_info(logger, "## PID: %d - Segmento Creado %d - Tamaño: %d", alloc_pendiente.pid, alloc_pendiente.id, alloc_pendiente.tamanio);
+		}
+	}
+
+	t_paquete *paquete_respuesta = crear_paquete(exito ? OK_ESPACIO_MEMORIA : ERROR_OUT_OF_MEMORY);
+	agregar_a_paquete(paquete_respuesta, &alloc_pendiente.pid, sizeof(int));
+	enviar_paquete(paquete_respuesta, conexion_ks);
+	eliminar_paquete(paquete_respuesta);
+
+	// Reiniciamos el estado de control de pendientes
+	alloc_pendiente.esta_pendiente = false;
 }
 
 bool crear_segmento_nuevo(t_list *tabla_segmentos_proceso, int id, int tamanio)
@@ -543,7 +589,7 @@ bool crear_segmento_nuevo(t_list *tabla_segmentos_proceso, int id, int tamanio)
 	if (hueco_libre == NULL) {
 		return false;
 	}
-	eliminar_hueco(hueco_libre->base, hueco_libre->tamanio);
+	eliminar_hueco(hueco_libre->base, tamanio);
 	crear_segmento(tabla_segmentos_proceso, hueco_libre->base, id, tamanio);
 
 	return true;
@@ -555,9 +601,14 @@ bool agrandar_segmento_existente(t_list *tabla_segmentos_proceso, int id, int ta
 	int tamanio_actual = segmento->limite;
 	int nuevo_tamanio = tamanio_actual + tamanio_agrandar;
 
-	pthread_mutex_lock(&mutex_memoria_fisica);
+	// Hay hueco suficiente?
+	t_hueco *hueco_libre = obtener_hueco_libre(nuevo_tamanio);
+	if (hueco_libre == NULL) {
+		return false;
+	}
 
-	// Caso 1: Hay un hueco seguido al segmento que tiene el tamanio suficiente para agrandar el segmento.
+	pthread_mutex_lock(&mutex_memoria_fisica);
+	// Hay un hueco seguido al segmento que tiene el tamanio suficiente para agrandar el segmento?
 	for (int i = 0; i < list_size(lista_huecos); i++)
 	{
 		t_hueco *hueco = list_get(lista_huecos, i);
@@ -578,24 +629,20 @@ bool agrandar_segmento_existente(t_list *tabla_segmentos_proceso, int id, int ta
 				segmento->limite = nuevo_tamanio;
 				pthread_mutex_unlock(&mutex_memoria_fisica);
 
-				return;
+				return true;
 			}
 		}
 	}
 	pthread_mutex_unlock(&mutex_memoria_fisica);
-
-	// Caso 2: No hay un hueco suficiente, hay que recolocar el segmento.
-	t_hueco *hueco_libre = obtener_hueco_libre(nuevo_tamanio);
-	if (hueco_libre == NULL) {
-		return false;
-	}
 
 	int nueva_base = hueco_libre->base;
 	int base_vieja = segmento->base;
 
 	// Ocupamos el nuevo espacio, movemos los bytes actuales y liberamos el bloque viejo
 	eliminar_hueco(nueva_base, nuevo_tamanio);
+	pthread_mutex_lock(&mutex_memoria_fisica);
 	mover_datos_fisicos(base_vieja, nueva_base, tamanio_actual);
+	pthread_mutex_unlock(&mutex_memoria_fisica);
 	crear_nuevo_hueco(base_vieja, tamanio_actual);
 
 	// Actualizamos el descriptor del segmento
@@ -603,6 +650,8 @@ bool agrandar_segmento_existente(t_list *tabla_segmentos_proceso, int id, int ta
 	segmento->limite = nuevo_tamanio;
 
 	log_debug(logger, "Se agrando el segmento existente con id: %d", id);
+
+	return true;
 }
 
 void crear_nuevo_hueco(int base, int tamanio)
@@ -612,8 +661,8 @@ void crear_nuevo_hueco(int base, int tamanio)
 	nuevo_hueco->tamanio = tamanio;
 
 	pthread_mutex_lock(&mutex_memoria_fisica);
+
 	list_add(lista_huecos, nuevo_hueco);
-	
 	consolidar_huecos();
 	
 	pthread_mutex_unlock(&mutex_memoria_fisica);
@@ -656,7 +705,6 @@ t_segmento *buscar_segmento(t_list *tabla_segmentos_proceso, int id_buscado)
 			return seg;
 		}
 	}
-	log_error(logger, "No se encontro el segmento del id: %d", id_buscado);
 	return NULL;
 }
 
@@ -673,23 +721,15 @@ t_hueco *obtener_hueco_libre(int tamanio)
         enviar_paquete(paquete, conexion_ks);
         eliminar_paquete(paquete);
 
-        // Esperamos a que nos confirme el KS (CPUs desalojadas)
-        sem_wait(&sem_compactacion);
-        
-        pthread_mutex_lock(&mutex_memoria_fisica);
-        compactar();
-
-        // Avisamos que finalizó la compactación
-        t_paquete *nuevo_paquete = crear_paquete(FIN_COMPACTACION);
-        enviar_paquete(nuevo_paquete, conexion_ks);
-        eliminar_paquete(nuevo_paquete);
+		return NULL;
     }
 
-    // Buscamos el hueco
+	// Buscamos el hueco
     t_hueco *hueco_elegido = implementar_algoritmo_seleccion_hueco(tamanio);
     
     pthread_mutex_unlock(&mutex_memoria_fisica);
-    return hueco_elegido;
+
+	return hueco_elegido;
 }
 
 bool hay_hueco_suficiente(int tamanio)
@@ -712,24 +752,30 @@ void compactar()
 	log_debug(logger, "## Compactación: Se ha iniciado el proceso");
 
 	// Ordenar segmentos por base actual para no pisar datos
+	pthread_mutex_lock(&mutex_memoria_fisica);
 	list_sort(tabla_segmentos, comparar_por_base);
+	pthread_mutex_unlock(&mutex_memoria_fisica);
 
 	int proxima_base_libre = 0;
 
 	for (int i = 0; i < list_size(tabla_segmentos); i++)
 	{
+		pthread_mutex_lock(&mutex_memoria_fisica);
 		t_segmento *seg = list_get(tabla_segmentos, i);
+		int base_vieja = seg->base;
+		int limite_seg = seg->limite;
 
-		if (seg->base != proxima_base_libre)
+		if (base_vieja != proxima_base_libre)
 		{
 			// Mueve el segmenyo en la memoria fisica
-			mover_datos_fisicos(seg->base, proxima_base_libre, seg->limite);
+			mover_datos_fisicos(base_vieja, proxima_base_libre, limite_seg);
 
 			// Actualizar la estructura
 			seg->base = proxima_base_libre;
 		}
 
-		proxima_base_libre += seg->limite;
+		pthread_mutex_unlock(&mutex_memoria_fisica);
+		proxima_base_libre += limite_seg;
 	}
 
 	list_clean_and_destroy_elements(lista_huecos, free);
@@ -949,7 +995,9 @@ void suspender_proceso()
 				swap_seg->bloques = list_create();
 
 				// Leer contenido de memoria física
+				pthread_mutex_lock(&mutex_memoria_fisica);
 				char *contenido_segmento = leer_contenido(seg->base, seg->limite);
+				pthread_mutex_unlock(&mutex_memoria_fisica);
 
 				pthread_mutex_lock(&mutex_bitmap_swap);
 				int offset_contenido = 0;
@@ -1045,9 +1093,13 @@ void des_suspender_proceso()
 			t_segmento *seg = buscar_segmento(proceso->contexto.segmentos, swap_seg->id_segmento);
 
 			t_hueco *hueco = obtener_hueco_libre(seg->limite);
+			if (hueco == NULL)
+			{
+				log_error(logger, "No se encontró un hueco para des-suspender el segmento %d", seg->id);
+				return;
+			}
 
 			seg->base = hueco->base;
-
 			eliminar_hueco(hueco->base, seg->limite);
 
 			pthread_mutex_lock(&mutex_memoria_fisica);
@@ -1064,16 +1116,16 @@ void des_suspender_proceso()
 				enviar_paquete(paq_swap, conexion_swap);
 				eliminar_paquete(paq_swap);
 
-				sem_wait(&sem_respuesta_swap);
-
 				int bytes_a_escribir = tamanio_bloque_swap;
 				if (offset_contenido + tamanio_bloque_swap > seg->limite)
 				{
 					bytes_a_escribir = seg->limite - offset_contenido;
 				}
 
+				sem_wait(&sem_respuesta_swap);
+				pthread_mutex_lock(&mutex_memoria_fisica);
 				escribir_contenido(seg->base + offset_contenido, bytes_a_escribir, buffer_lectura_swap);
-
+				pthread_mutex_unlock(&mutex_memoria_fisica);
 				free(buffer_lectura_swap);
 				buffer_lectura_swap = NULL;
 
@@ -1087,13 +1139,14 @@ void des_suspender_proceso()
 			seg->esta_en_swap = false;
 		}
 
-		void destruir_swap_segmento(void *s)
+		// Liberamos los segmentos en swap y la tabla de segmentos en swap del proceso
+		for (int i = 0; i < list_size(proceso->tabla_swap_segmentos); i++)
 		{
-			t_swap_segmento *ss = (t_swap_segmento *)s;
-			list_destroy_and_destroy_elements(ss->bloques, free);
-			free(ss);
+			t_swap_segmento *segmento_swap = list_get(proceso->tabla_swap_segmentos, i);
+			list_destroy_and_destroy_elements(segmento_swap->bloques, free);
+			free(segmento_swap);
 		}
-		list_clean_and_destroy_elements(proceso->tabla_swap_segmentos, destruir_swap_segmento);
+		list_clean(proceso->tabla_swap_segmentos);
 
 		proceso->esta_en_swap = false;
 		log_info(logger, "## PID: %d - Proceso Des-Suspendido", pid);
@@ -1110,18 +1163,13 @@ void finalizar_proceso()
 	t_proceso *proceso = obtener_proceso(pid);
 	if (proceso != NULL)
 	{
-		t_list *tabla_segmentos_proceso = proceso->contexto.segmentos;
+		// Lo sacamos de la lista global manualmente porque el sistema sigue corriendo
+		pthread_mutex_lock(&mutex_lista_procesos);
+		list_remove_element(lista_procesos, proceso);
+		pthread_mutex_unlock(&mutex_lista_procesos);
 
-		while (list_size(tabla_segmentos_proceso) > 0)
-		{
-			t_segmento *seg_a_eliminar = list_remove(tabla_segmentos_proceso, 0);
-			liberar_segmento(seg_a_eliminar);
-		}
-
-		list_destroy(tabla_segmentos_proceso);
-
-		liberar_instrucciones(proceso);
-		liberar_proceso(proceso);
+		// Destruimos el proceso con sus estructuras
+		destruir_proceso_total(proceso);
 	}
 
 	list_destroy_and_destroy_elements(paquete, free);
@@ -1133,19 +1181,24 @@ void liberar_segmento(t_segmento *seg_a_eliminar)
 	int base_liberar = seg_a_eliminar->base;
 	int tam_liberar = seg_a_eliminar->limite;
 
-	pthread_mutex_lock(&mutex_memoria_fisica);
-	for (int i = 0; i < list_size(tabla_segmentos); i++)
+	// Solo debemos limpiar la memoria física si el segmento estaba realmente activo en ella.
+	if (!seg_a_eliminar->esta_en_swap && base_liberar != -1)
 	{
-		t_segmento *s = list_get(tabla_segmentos, i);
-		if (s->id == id_segmento && s->base == base_liberar)
+		pthread_mutex_lock(&mutex_memoria_fisica);
+		for (int i = 0; i < list_size(tabla_segmentos); i++)
 		{
-			list_remove(tabla_segmentos, i);
-			break;
+			t_segmento *s = list_get(tabla_segmentos, i);
+			if (s->id == id_segmento && s->base == base_liberar)
+			{
+				list_remove(tabla_segmentos, i);
+				break;
+			}
 		}
-	}
-	pthread_mutex_unlock(&mutex_memoria_fisica);
+		pthread_mutex_unlock(&mutex_memoria_fisica);
 
-	crear_nuevo_hueco(base_liberar, tam_liberar);
+		crear_nuevo_hueco(base_liberar, tam_liberar);
+	}
+
 	free(seg_a_eliminar);
 }
 
@@ -1159,12 +1212,23 @@ void liberar_instrucciones(t_proceso *proceso)
 
 void liberar_proceso(t_proceso *proceso)
 {
-	if (proceso->tabla_swap_segmentos != NULL)
+	// Si el proceso esta en swap, liberamos los bloques de swap
+	if (proceso->esta_en_swap)
 	{
 		for (int i = 0; i < list_size(proceso->tabla_swap_segmentos); i++)
 		{
 			t_swap_segmento *swap_seg = list_get(proceso->tabla_swap_segmentos, i);
-			list_destroy(swap_seg->bloques);
+			
+			// Limpiamos el bitmap de SWAP liberando los bloques que usaba el proceso
+			pthread_mutex_lock(&mutex_bitmap_swap);
+			for (int j = 0; j < list_size(swap_seg->bloques); j++)
+			{
+				int bloque = *(int *)list_get(swap_seg->bloques, j);
+				bitmap_swap[bloque] = false;
+			}
+			pthread_mutex_unlock(&mutex_bitmap_swap);
+
+			list_destroy_and_destroy_elements(swap_seg->bloques, free);
 			free(swap_seg);
 		}
 		list_destroy(proceso->tabla_swap_segmentos);
@@ -1182,6 +1246,45 @@ void liberar_proceso(t_proceso *proceso)
 	}
 	pthread_mutex_unlock(&mutex_lista_procesos);
 
+	free(proceso);
+}
+
+void destruir_proceso_total(t_proceso *proceso)
+{
+	// Si el proceso está en swap, liberamos los bloques en el bitmap y las estructuras
+	if (proceso->esta_en_swap)
+	{
+		for (int i = 0; i < list_size(proceso->tabla_swap_segmentos); i++)
+		{
+			t_swap_segmento *swap_seg = list_get(proceso->tabla_swap_segmentos, i);
+			
+			pthread_mutex_lock(&mutex_bitmap_swap);
+			for (int j = 0; j < list_size(swap_seg->bloques); j++)
+			{
+				int bloque = *(int *)list_get(swap_seg->bloques, j);
+				bitmap_swap[bloque] = false;
+			}
+			pthread_mutex_unlock(&mutex_bitmap_swap);
+
+			list_destroy_and_destroy_elements(swap_seg->bloques, free);
+			free(swap_seg);
+		}
+	}
+	list_destroy(proceso->tabla_swap_segmentos);
+
+	// Vaciamos los segmentos del proceso
+	t_list *tabla_segmentos_proceso = proceso->contexto.segmentos;
+	while (list_size(tabla_segmentos_proceso) > 0)
+	{
+		t_segmento *seg_a_eliminar = list_remove(tabla_segmentos_proceso, 0);
+		liberar_segmento(seg_a_eliminar);
+	}
+	list_destroy(tabla_segmentos_proceso);
+
+	// Liberamos las instrucciones de texto
+	liberar_instrucciones(proceso);
+
+	// Liberamos la estructura del proceso
 	free(proceso);
 }
 
@@ -1341,6 +1444,9 @@ void *atender_memory_stick(void *conexion)
 	t_memory_stick *ms = malloc(sizeof(t_memory_stick));
 	ms->conexion = conex_ms;
 	ms->tamanio = tamanio;
+	ms->buffer_lectura = NULL;
+	pthread_mutex_init(&ms->mutex_ms, NULL);
+	sem_init(&ms->sem_lectura, 0, 0);
 
 	pthread_mutex_lock(&mutex_memoria_fisica);
 
@@ -1419,30 +1525,34 @@ void recibir_operaciones_ms(t_memory_stick *ms)
 		switch (cod_op)
 		{
 		case CONFIRMACION_LECTURA:
+		{
 			t_list *paq_resp = recibir_paquete(ms->conexion);
 			char *contenido = (char *)list_get(paq_resp, 0);
 			int tamanio_leido = *(int *)list_get(paq_resp, 1);
 
-			// Agrandamos el tamanio del buffer para que entre el contenido leido de la MS
-			buffer_lectura_ms = realloc(buffer_lectura_ms, tamanio_leido);
+			ms->buffer_lectura = realloc(ms->buffer_lectura, tamanio_leido);
+			memcpy(ms->buffer_lectura, contenido, tamanio_leido);
+			sem_post(&ms->sem_lectura);
 
-			memcpy(buffer_lectura_ms, contenido, tamanio_leido);
-			sem_post(&sem_lectura_ms);
 			list_destroy_and_destroy_elements(paq_resp, free);
 			break;
-
+		}
 		case CONFIRMACION_ESCRITURA:
 			sem_post(&sem_escritura_ms);
 			break;
-
 		default:
 			log_error(logger, "MS se ha desconectado");
+
 			notificar_memoria_corrupta();
-			close(ms->conexion);
+
 			pthread_mutex_lock(&mutex_memoria_fisica);
+
 			list_remove_element(lista_memory_sticks, ms);
 			free(ms);
+
 			pthread_mutex_unlock(&mutex_memoria_fisica);
+
+			close(ms->conexion);
 			return;
 		}
 	}
@@ -1459,15 +1569,11 @@ int obtener_tamanio_total_ms()
 {
 	int total = 0;
 
-	pthread_mutex_lock(&mutex_memoria_fisica);
-
 	for (int i = 0; i < list_size(lista_memory_sticks); i++)
 	{
 		t_memory_stick *ms = list_get(lista_memory_sticks, i);
 		total += ms->tamanio;
 	}
-
-	pthread_mutex_unlock(&mutex_memoria_fisica);
 
 	return total;
 }

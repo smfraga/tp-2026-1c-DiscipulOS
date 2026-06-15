@@ -25,6 +25,9 @@ typedef struct
 	int conexion;
 	int direccion_fisica;
 	int tamanio;
+	pthread_mutex_t mutex_ms;
+	sem_t sem_lectura;
+	char *buffer_lectura;
 } t_memory_stick;
 
 typedef struct
@@ -32,6 +35,13 @@ typedef struct
 	int base;
 	int tamanio;
 } t_hueco;
+
+typedef struct {
+    int pid;
+    int id;
+    int tamanio;
+    bool esta_pendiente;
+} t_alloc_pendiente;
 
 /*---------------------------------------------------MAIN-------------------------------------------------------------*/
 void esperar_conexiones(int server_fd);
@@ -74,6 +84,8 @@ void liberar_instrucciones(t_proceso *proceso);
 void liberar_proceso(t_proceso *proceso);
 bool ordenar_huecos_por_base(void *a, void *b);
 void consolidar_huecos();
+void ejecutar_compactacion();
+void destruir_proceso_total(t_proceso *proceso);
 
 /*---------------------------------------------------CPU-------------------------------------------------------------*/
 void *atender_cpu(void *conexion);
