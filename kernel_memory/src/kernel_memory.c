@@ -14,6 +14,16 @@ t_list *lista_memory_sticks;
 pthread_mutex_t mutex_memoria_fisica;
 t_list *lista_huecos;
 t_list *tabla_segmentos;
+int tamanio_bloque_swap;
+int cantidad_bloques_swap;
+bool *bitmap_swap;
+pthread_mutex_t mutex_bitmap_swap;
+sem_t sem_respuesta_swap;
+sem_t sem_compactacion;
+char *buffer_lectura_swap;
+sem_t sem_escritura_ms;
+sem_t sem_lectura_ms;
+char *buffer_lectura_ms;
 
 /*---------------------------------------------------MAIN-------------------------------------------------------------*/
 
@@ -24,6 +34,10 @@ int main(int argc, char *argv[])
 
 	pthread_mutex_init(&mutex_lista_procesos, NULL);
 	pthread_mutex_init(&mutex_memoria_fisica, NULL);
+	sem_init(&sem_respuesta_swap, 0, 0);
+	sem_init(&sem_compactacion, 0, 0);
+	sem_init(&sem_lectura_ms, 0, 0);
+	sem_init(&sem_escritura_ms, 0, 0);
 
 	char *puerto;
 	char *archivo_config = argv[1];
@@ -55,6 +69,14 @@ int main(int argc, char *argv[])
 
 	pthread_mutex_destroy(&mutex_lista_procesos);
 	pthread_mutex_destroy(&mutex_memoria_fisica);
+	pthread_mutex_destroy(&mutex_bitmap_swap);
+	sem_destroy(&sem_respuesta_swap);
+	sem_destroy(&sem_compactacion);
+	sem_destroy(&sem_lectura_ms);
+	sem_destroy(&sem_escritura_ms);
+	free(bitmap_swap);
+	free(buffer_lectura_swap);
+	free(buffer_lectura_ms);
 
 	return 0;
 }
@@ -163,6 +185,10 @@ void recibir_operaciones_ks()
 			finalizar_proceso();
 			break;
 
+		case EJECUTAR_COMPACTACION:
+			sem_post(&sem_compactacion);
+			break;
+
 		default:
 			log_error(logger, "KS se ha desconectado");
 			close(conexion_ks);
@@ -181,6 +207,8 @@ void crear_proceso()
 	t_proceso *nuevo_proceso = malloc(sizeof(t_proceso));
 
 	nuevo_proceso->pid = pid_recibido;
+	nuevo_proceso->esta_en_swap = false;
+	nuevo_proceso->tabla_swap_segmentos = list_create();
 
 	inicializar_contexto(&(nuevo_proceso->contexto));
 
@@ -350,15 +378,16 @@ char *leer_contenido(int direccion_fisica, int tamanio_leer)
 			bytes_leer = bytes_restantes_ms;
 		}
 
-		char *bytes_leidos = solicitar_lectura_ms(ms_elegido, dir_local, bytes_leer);
-		if (bytes_leidos == NULL)
-		{
-			free(buffer_final);
-			return NULL;
-		}
+		// Se envia la solicitud de lectura al ms
+		t_paquete *paquete = crear_paquete(SOLICITUD_LECTURA_MEMORIA);
+		agregar_a_paquete(paquete, &dir_local, sizeof(int));
+		agregar_a_paquete(paquete, &bytes_leer, sizeof(int));
+		enviar_paquete(paquete, ms_elegido->conexion);
+		eliminar_paquete(paquete);
 
-		memcpy(buffer_final + offset_buffer_final, bytes_leidos, bytes_leer);
-		free(bytes_leidos);
+		// Se espera a la respuesta y se guarda en el buffer final
+		sem_wait(&sem_lectura_ms);
+		memcpy(buffer_final + offset_buffer_final, buffer_lectura_ms, bytes_leer);
 
 		bytes_restantes_leer -= bytes_leer;
 		dir_actual += bytes_leer;
@@ -366,34 +395,6 @@ char *leer_contenido(int direccion_fisica, int tamanio_leer)
 	}
 
 	return buffer_final;
-}
-
-char *solicitar_lectura_ms(t_memory_stick *ms, int dir_local, int bytes_leer)
-{
-	t_paquete *paquete = crear_paquete(SOLICITUD_LECTURA_MEMORIA);
-	agregar_a_paquete(paquete, &dir_local, sizeof(int));
-	agregar_a_paquete(paquete, &bytes_leer, sizeof(int));
-	enviar_paquete(paquete, ms->conexion);
-	eliminar_paquete(paquete);
-
-	while (true)
-	{
-		int cod_op = recibir_operacion(ms->conexion);
-		if (cod_op <= 0)
-		{
-			log_error(logger, "Error de red o MS desconectado en el socket %d", ms->conexion);
-			return NULL;
-		}
-		if (cod_op == CONFIRMACION_LECTURA)
-		{
-			t_list *paquete_recibido = recibir_paquete(ms->conexion);
-			char *contenido_leido = (char *)list_get(paquete_recibido, 0);
-			list_destroy(paquete_recibido);
-			return contenido_leido;
-		}
-	}
-
-	return NULL;
 }
 
 t_memory_stick *obtener_memory_stick(int direccion_fisica)
@@ -431,22 +432,17 @@ void responder_escritura_memoria()
 	int tamanio = *(int *)list_get(paquete, 2);
 	char *datos = (char *)list_get(paquete, 3);
 
-	bool respuesta = escribir_contenido(direccion_fisica, tamanio, datos);
-	if (!respuesta)
-	{
-		log_error(logger, "No se pudo realizar la escritura de memoria");
-	}
+	escribir_contenido(direccion_fisica, tamanio, datos);
 
 	t_paquete *nuevo_paquete = crear_paquete(CONFIRMACION_ESCRITURA);
 	agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
-	agregar_a_paquete(nuevo_paquete, &respuesta, sizeof(bool));
 	enviar_paquete(nuevo_paquete, conexion_ks);
 
 	eliminar_paquete(nuevo_paquete);
 	list_destroy_and_destroy_elements(paquete, free);
 }
 
-bool escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos)
+void escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos)
 {
 	int bytes_restantes_escribir = tamanio_escribir;
 	int dir_actual = direccion_fisica;
@@ -481,45 +477,20 @@ bool escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos)
 			bytes_escribir = bytes_restantes_ms;
 		}
 
-		bool respuesta = solicitar_escritura_ms(ms_elegido, dir_local, bytes_escribir, datos + offset_buffer_origen);
-		if (!respuesta)
-		{
-			return false;
-		}
+		// Se envia la solicitud de escritura al ms
+		t_paquete *paquete = crear_paquete(SOLICITUD_ESCRITURA_MEMORIA);
+		agregar_a_paquete(paquete, &dir_local, sizeof(int));
+		agregar_a_paquete(paquete, &bytes_escribir, sizeof(int));
+		agregar_a_paquete(paquete, datos + offset_buffer_origen, bytes_escribir);
+		enviar_paquete(paquete, ms_elegido->conexion);
+		eliminar_paquete(paquete);
+
+		// Se espera la confirmacion de la escritura
+		sem_wait(&sem_escritura_ms);
 
 		bytes_restantes_escribir -= bytes_escribir;
 		dir_actual += bytes_escribir;
 		offset_buffer_origen += bytes_escribir;
-	}
-
-	return true;
-}
-
-bool solicitar_escritura_ms(t_memory_stick *ms, int dir_local, int bytes_escribir, char *datos_a_escribir)
-{
-	t_paquete *paquete = crear_paquete(SOLICITUD_ESCRITURA_MEMORIA);
-	agregar_a_paquete(paquete, &dir_local, sizeof(int));
-	agregar_a_paquete(paquete, &bytes_escribir, sizeof(int));
-	agregar_a_paquete(paquete, datos_a_escribir, bytes_escribir);
-	enviar_paquete(paquete, ms->conexion);
-	eliminar_paquete(paquete);
-
-	while (true)
-	{
-		int cod_op = recibir_operacion(ms->conexion);
-		if (cod_op <= 0)
-		{
-			log_error(logger, "Error de red o MS desconectado en el socket %d durante la escritura", ms->conexion);
-			return false;
-		}
-		if (cod_op == CONFIRMACION_ESCRITURA)
-		{
-			t_list *paquete_recibido = recibir_paquete(ms->conexion);
-			bool respuesta = *(bool *)list_get(paquete_recibido, 0);
-			list_destroy_and_destroy_elements(paquete_recibido, free);
-
-			return respuesta;
-		}
 	}
 }
 
@@ -650,7 +621,8 @@ t_hueco *obtener_hueco_libre(int tamanio)
 		eliminar_paquete(paquete);
 
 		// Esperamos a que nos confirme para compactar
-		esperar_confirmacion_compactacion();
+		sem_wait(&sem_compactacion);
+		compactar();
 
 		// Avisamos que finalizo la compactacion
 		t_paquete *nuevo_paquete = crear_paquete(FIN_COMPACTACION);
@@ -663,24 +635,6 @@ t_hueco *obtener_hueco_libre(int tamanio)
 	t_hueco *hueco_elegido = implementar_algoritmo_seleccion_hueco(tamanio);
 	pthread_mutex_unlock(&mutex_memoria_fisica);
 	return hueco_elegido;
-}
-
-void esperar_confirmacion_compactacion()
-{
-	while (true)
-	{
-		int cod_op = recibir_operacion(conexion_ks);
-
-		switch (cod_op)
-		{
-		case EJECUTAR_COMPACTACION:
-			compactar();
-			return;
-
-		default:
-			break;
-		}
-	}
 }
 
 bool hay_hueco_suficiente(int tamanio)
@@ -927,22 +881,270 @@ void responder_mem_free()
 
 void suspender_proceso()
 {
-	// TODO: Al momento de suspender un Proceso se deberán mover todos sus segmentos de los Memory Sticks a bloques dentro del
-	// Módulo SWAP. Para ello se irán moviendo de a 1 segmento y se liberará la memoria una vez que el mismo se encuentra copiado.
-	// Es responsabilidad de cada grupo definir las estructuras necesarias para poder saber en qué bloques se encuentra cada segmento.
-	// Los bloques de SWAP se asignan por segmento, por lo que no puede existir un bloque que contenga información de 2 segmentos distintos.
+	t_list *paquete = recibir_paquete(conexion_ks);
+	int pid = *(int *)list_get(paquete, 0);
+
+	t_proceso *proceso = obtener_proceso(pid);
+	if (proceso != NULL)
+	{
+		t_list *tabla_segmentos_proceso = proceso->contexto.segmentos;
+
+		for (int i = 0; i < list_size(tabla_segmentos_proceso); i++)
+		{
+			t_segmento *seg = list_get(tabla_segmentos_proceso, i);
+			
+			if (!seg->esta_en_swap)
+			{
+				int cant_bloques_necesarios = seg->limite / tamanio_bloque_swap;
+				if (seg->limite % tamanio_bloque_swap != 0) cant_bloques_necesarios++;
+
+				t_swap_segmento *swap_seg = malloc(sizeof(t_swap_segmento));
+				swap_seg->id_segmento = seg->id;
+				swap_seg->bloques = list_create();
+
+				// Leer contenido de memoria física
+				char *contenido_segmento = leer_contenido(seg->base, seg->limite);
+
+				pthread_mutex_lock(&mutex_bitmap_swap);
+				int offset_contenido = 0;
+				for (int b = 0; b < cant_bloques_necesarios; b++)
+				{
+					int bloque_asignado = -1;
+					for (int j = 0; j < cantidad_bloques_swap; j++)
+					{
+						if (!bitmap_swap[j])
+						{
+							bitmap_swap[j] = true;
+							bloque_asignado = j;
+							break;
+						}
+					}
+
+					if (bloque_asignado == -1)
+					{
+						log_error(logger, "No hay bloques libres en SWAP.");
+						break;
+					}
+
+					int *p_bloque = malloc(sizeof(int));
+					*p_bloque = bloque_asignado;
+					list_add(swap_seg->bloques, p_bloque);
+
+					char *datos_bloque = malloc(tamanio_bloque_swap);
+					int bytes_a_copiar = tamanio_bloque_swap;
+					if (offset_contenido + tamanio_bloque_swap > seg->limite)
+					{
+						bytes_a_copiar = seg->limite - offset_contenido;
+					}
+					memcpy(datos_bloque, contenido_segmento + offset_contenido, bytes_a_copiar);
+
+					// Enviar bloque a SWAP
+					t_paquete *paq_swap = crear_paquete(ESCRIBIR_BLOQUE);
+					agregar_a_paquete(paq_swap, &bloque_asignado, sizeof(int));
+					agregar_a_paquete(paq_swap, datos_bloque, tamanio_bloque_swap);
+					enviar_paquete(paq_swap, conexion_swap);
+					eliminar_paquete(paq_swap);
+
+					// Esperar respuesta de SWAP
+					sem_wait(&sem_respuesta_swap);
+					
+					free(datos_bloque);
+					offset_contenido += bytes_a_copiar;
+				}
+				pthread_mutex_unlock(&mutex_bitmap_swap);
+
+				list_add(proceso->tabla_swap_segmentos, swap_seg);
+				free(contenido_segmento);
+
+				int base_liberar = seg->base;
+				int tam_liberar = seg->limite;
+
+				pthread_mutex_lock(&mutex_memoria_fisica);
+				for (int j = 0; j < list_size(tabla_segmentos); j++)
+				{
+					t_segmento *s = list_get(tabla_segmentos, j);
+					if (s->id == seg->id && s->base == base_liberar)
+					{
+						list_remove(tabla_segmentos, j);
+						break;
+					}
+				}
+				pthread_mutex_unlock(&mutex_memoria_fisica);
+
+				crear_nuevo_hueco(base_liberar, tam_liberar);
+
+				seg->base = -1;
+				seg->esta_en_swap = true;
+			}
+		}
+
+		proceso->esta_en_swap = true;
+	}
+
+	list_destroy_and_destroy_elements(paquete, free);
 }
 
 void des_suspender_proceso()
 {
-	// TODO: Al momento de des-suspender un Proceso se deberán restaurar todos los segmentos que se encuentran almacenados en SWAP a la memoria principal.
-	// Para ello se deberá regenerar nuevamente la tabla de segmentos que se encuentra en el contexto de ejecución del Proceso.
+	t_list *paquete = recibir_paquete(conexion_ks);
+	int pid = *(int *)list_get(paquete, 0);
+
+	t_proceso *proceso = obtener_proceso(pid);
+	if (proceso != NULL && proceso->esta_en_swap)
+	{
+		for (int i = 0; i < list_size(proceso->tabla_swap_segmentos); i++)
+		{
+			t_swap_segmento *swap_seg = list_get(proceso->tabla_swap_segmentos, i);
+			
+			t_segmento *seg = buscar_segmento(proceso->contexto.segmentos, swap_seg->id_segmento);
+
+			t_hueco *hueco = obtener_hueco_libre(seg->limite);
+
+			seg->base = hueco->base;
+			if (hueco->tamanio == seg->limite)
+			{
+				list_remove_element(lista_huecos, hueco);
+				free(hueco);
+			}
+			else
+			{
+				hueco->base += seg->limite;
+				hueco->tamanio -= seg->limite;
+			}
+
+			pthread_mutex_lock(&mutex_memoria_fisica);
+			list_add(tabla_segmentos, seg);
+			pthread_mutex_unlock(&mutex_memoria_fisica);
+
+			int offset_contenido = 0;
+			for (int b = 0; b < list_size(swap_seg->bloques); b++)
+			{
+				int bloque = *(int *)list_get(swap_seg->bloques, b);
+
+				t_paquete *paq_swap = crear_paquete(LEER_BLOQUE);
+				agregar_a_paquete(paq_swap, &bloque, sizeof(int));
+				enviar_paquete(paq_swap, conexion_swap);
+				eliminar_paquete(paq_swap);
+
+				sem_wait(&sem_respuesta_swap);
+
+				int bytes_a_escribir = tamanio_bloque_swap;
+				if (offset_contenido + tamanio_bloque_swap > seg->limite)
+				{
+					bytes_a_escribir = seg->limite - offset_contenido;
+				}
+
+				escribir_contenido(seg->base + offset_contenido, bytes_a_escribir, buffer_lectura_swap);
+
+				free(buffer_lectura_swap);
+				buffer_lectura_swap = NULL;
+
+				offset_contenido += bytes_a_escribir;
+
+				pthread_mutex_lock(&mutex_bitmap_swap);
+				bitmap_swap[bloque] = false;
+				pthread_mutex_unlock(&mutex_bitmap_swap);
+			}
+
+			seg->esta_en_swap = false;
+		}
+
+		void destruir_swap_segmento(void *s)
+		{
+			t_swap_segmento *ss = (t_swap_segmento *)s;
+			list_destroy_and_destroy_elements(ss->bloques, free);
+			free(ss);
+		}
+		list_clean_and_destroy_elements(proceso->tabla_swap_segmentos, destruir_swap_segmento);
+
+		proceso->esta_en_swap = false;
+		log_info(logger, "## PID: %d - Proceso Des-Suspendido", pid);
+	}
+
+	list_destroy_and_destroy_elements(paquete, free);
 }
 
 void finalizar_proceso()
 {
-	// TODO: Esta operación se utiliza para finalizar un Proceso, por lo que solamente va a recibir un PID y a partir de este PID recibido se deberán liberar
-	// todos los segmentos asociados al Proceso y todas las estructuras asociadas al mismo.
+	t_list *paquete = recibir_paquete(conexion_ks);
+	int pid = *(int *)list_get(paquete, 0);
+
+	t_proceso *proceso = obtener_proceso(pid);
+	if (proceso != NULL)
+	{
+		t_list *tabla_segmentos_proceso = proceso->contexto.segmentos;
+
+		while (list_size(tabla_segmentos_proceso) > 0)
+		{
+			t_segmento *seg_a_eliminar = list_remove(tabla_segmentos_proceso, 0);
+			liberar_segmento(seg_a_eliminar);
+		}
+		
+		list_destroy(tabla_segmentos_proceso);
+
+		liberar_instrucciones(proceso);
+		liberar_proceso(proceso);
+	}
+
+	list_destroy_and_destroy_elements(paquete, free);
+}
+
+void liberar_segmento(t_segmento *seg_a_eliminar)
+{
+	int id_segmento = seg_a_eliminar->id;
+	int base_liberar = seg_a_eliminar->base;
+	int tam_liberar = seg_a_eliminar->limite;
+
+	pthread_mutex_lock(&mutex_memoria_fisica);
+	for (int i = 0; i < list_size(tabla_segmentos); i++)
+	{
+		t_segmento *s = list_get(tabla_segmentos, i);
+		if (s->id == id_segmento && s->base == base_liberar)
+		{
+			list_remove(tabla_segmentos, i);
+			break;
+		}
+	}
+	pthread_mutex_unlock(&mutex_memoria_fisica);
+
+	crear_nuevo_hueco(base_liberar, tam_liberar);
+	free(seg_a_eliminar);
+}
+
+void liberar_instrucciones(t_proceso *proceso)
+{
+	if (proceso->instrucciones != NULL)
+	{
+		list_destroy_and_destroy_elements(proceso->instrucciones, free);
+	}
+}
+
+void liberar_proceso(t_proceso *proceso)
+{
+	if (proceso->tabla_swap_segmentos != NULL)
+	{
+		for (int i = 0; i < list_size(proceso->tabla_swap_segmentos); i++)
+		{
+			t_swap_segmento *swap_seg = list_get(proceso->tabla_swap_segmentos, i);
+			list_destroy(swap_seg->bloques);
+			free(swap_seg);
+		}
+		list_destroy(proceso->tabla_swap_segmentos);
+	}
+
+	pthread_mutex_lock(&mutex_lista_procesos);
+	for (int i = 0; i < list_size(lista_procesos); i++)
+	{
+		t_proceso *p = list_get(lista_procesos, i);
+		if (p->pid == proceso->pid)
+		{
+			list_remove(lista_procesos, i);
+			break;
+		}
+	}
+	pthread_mutex_unlock(&mutex_lista_procesos);
+
+	free(proceso);
 }
 
 /*---------------------------------------------------CPU-------------------------------------------------------------*/
@@ -1176,12 +1378,25 @@ void recibir_operaciones_ms(int conexion)
 	{
 		int cod_op = recibir_operacion(conexion);
 
-		if (cod_op <= 0)
+		switch (cod_op)
 		{
-			log_error(logger, "MS se ha desconectado");
-			notificar_memoria_corrupta();
-			close(conexion);
-			return;
+			case CONFIRMACION_LECTURA:
+				t_list *paq_resp = recibir_paquete(conexion);
+				char *contenido = *(char *)list_get(paq_resp, 0);
+				memcpy(buffer_lectura_ms, contenido, strlen(contenido) + 1);
+				sem_post(&sem_lectura_ms);
+				list_destroy_and_destroy_elements(paq_resp, free);
+				break;
+
+			case CONFIRMACION_ESCRITURA:
+				sem_post(&sem_escritura_ms);
+				break;
+
+			default:
+				log_error(logger, "MS se ha desconectado");
+				notificar_memoria_corrupta();
+				close(conexion);
+				return;
 		}
 	}
 }
@@ -1216,11 +1431,19 @@ void *atender_swap(void *arg)
 {
 	t_list *datos_swap = recibir_paquete(conexion_swap);
 
-	int tamanio_bloque = *(int *)list_get(datos_swap, 0);
-	log_debug(logger, "Tamanio bloque del swap: %d", tamanio_bloque);
+	tamanio_bloque_swap = *(int *)list_get(datos_swap, 0);
+	log_debug(logger, "Tamanio bloque del swap: %d", tamanio_bloque_swap);
 
 	int tamanio_total = *(int *)list_get(datos_swap, 1);
 	log_debug(logger, "Tamanio total del swap: %d", tamanio_total);
+
+	cantidad_bloques_swap = tamanio_total / tamanio_bloque_swap;
+	bitmap_swap = malloc(cantidad_bloques_swap * sizeof(bool));
+	for(int i = 0; i < cantidad_bloques_swap; i++)
+	{
+		bitmap_swap[i] = false;
+	}
+	pthread_mutex_init(&mutex_bitmap_swap, NULL);
 
 	list_destroy_and_destroy_elements(datos_swap, free);
 
@@ -1235,11 +1458,31 @@ void recibir_operaciones_swap()
 	{
 		int cod_op = recibir_operacion(conexion_swap);
 
-		if (cod_op <= 0)
+		switch (cod_op)
 		{
-			log_error(logger, "SWAP se ha desconectado");
-			close(conexion_swap);
-			return;
+		case ESCRITURA_EXITOSA:
+		{
+			t_list *paq_resp = recibir_paquete(conexion_swap);
+			list_destroy_and_destroy_elements(paq_resp, free);
+			sem_post(&sem_respuesta_swap);
+			break;
+		}
+		case LECTURA_EXITOSA:
+		{
+			t_list *paq_resp = recibir_paquete(conexion_swap);
+			buffer_lectura_swap = (char *)list_get(paq_resp, 0);
+			list_destroy(paq_resp);
+			sem_post(&sem_respuesta_swap);
+			break;
+		}
+		default:
+			if (cod_op <= 0)
+			{
+				log_error(logger, "SWAP se ha desconectado");
+				close(conexion_swap);
+				return;
+			}
+			break;
 		}
 	}
 }

@@ -1,11 +1,17 @@
 #include "../../utils/src/utils/hello.h"
 
+typedef struct {
+    int id_segmento;
+    t_list *bloques;
+} t_swap_segmento;
+
 typedef struct
 {
 	int pid;
 	t_contexto_ejecucion contexto;
 	t_list *instrucciones;
 	bool esta_en_swap;
+	t_list *tabla_swap_segmentos;
 } t_proceso;
 
 typedef struct
@@ -41,18 +47,15 @@ int obtener_memoria_proceso(int pid);
 bool hay_espacio(int bytes);
 void responder_lectura_memoria();
 char *leer_contenido(int direccion_fisica, int tamanio_leer);
-char *solicitar_lectura_ms(t_memory_stick *ms, int dir_local, int bytes_leer);
 t_memory_stick *obtener_memory_stick(int direccion_fisica);
 void responder_escritura_memoria();
-bool escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos);
-bool solicitar_escritura_ms(t_memory_stick *ms, int dir_local, int bytes_escribir, char *datos_a_escribir);
+void escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos);
 void responder_mem_alloc();
 void crear_segmento_nuevo(t_list *tabla_segmentos_proceso, int id, int tamanio);
 void agrandar_segmento_existente(t_list *tabla_segmentos_proceso, int id, int tamanio_agrandar);
 void crear_nuevo_hueco(int base, int tamanio);
 t_segmento *buscar_segmento(t_list *tabla_segmentos_proceso, int id_buscado);
 t_hueco *obtener_hueco_libre(int tamanio);
-void esperar_confirmacion_compactacion();
 bool hay_hueco_suficiente(int tamanio);
 void compactar();
 bool comparar_por_base(void *a, void *b);
@@ -66,7 +69,9 @@ void responder_mem_free();
 void suspender_proceso();
 void des_suspender_proceso();
 void finalizar_proceso();
-
+void liberar_segmento(t_segmento *seg_a_eliminar);
+void liberar_instrucciones(t_proceso *proceso);
+void liberar_proceso(t_proceso *proceso);
 /*---------------------------------------------------CPU-------------------------------------------------------------*/
 void *atender_cpu(void *conexion);
 void recibir_operaciones_cpu(int conexion);
