@@ -453,11 +453,6 @@ void escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos)
 		pthread_mutex_lock(&mutex_memoria_fisica);
 
 		t_memory_stick *ms_elegido = obtener_memory_stick(dir_actual);
-		if (ms_elegido == NULL)
-		{
-			pthread_mutex_unlock(&mutex_memoria_fisica);
-			return false;
-		}
 
 		int base_ms = ms_elegido->direccion_fisica;
 		int tam_ms = ms_elegido->tamanio;
@@ -708,17 +703,7 @@ void mover_datos_fisicos(int base_vieja, int base_nueva, int tamanio)
 	void *buffer_temporal = leer_contenido(base_vieja, tamanio);
 
 	// Mandamos ese buffer a la nueva posición física
-	bool resultado = escribir_contenido(base_nueva, tamanio, buffer_temporal);
-
-	if (resultado)
-	{
-		log_debug(logger, "Movimiento físico exitoso: [%d] -> [%d] (%d bytes)",
-				  base_vieja, base_nueva, tamanio);
-	}
-	else
-	{
-		log_error(logger, "Fallo al mover datos físicos en compactación.");
-	}
+	escribir_contenido(base_nueva, tamanio, buffer_temporal);
 
 	free(buffer_temporal);
 }
@@ -1382,7 +1367,7 @@ void recibir_operaciones_ms(int conexion)
 		{
 			case CONFIRMACION_LECTURA:
 				t_list *paq_resp = recibir_paquete(conexion);
-				char *contenido = *(char *)list_get(paq_resp, 0);
+				char *contenido = (char *)list_get(paq_resp, 0);
 				memcpy(buffer_lectura_ms, contenido, strlen(contenido) + 1);
 				sem_post(&sem_lectura_ms);
 				list_destroy_and_destroy_elements(paq_resp, free);
