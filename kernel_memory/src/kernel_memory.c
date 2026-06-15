@@ -877,11 +877,12 @@ void suspender_proceso()
 		for (int i = 0; i < list_size(tabla_segmentos_proceso); i++)
 		{
 			t_segmento *seg = list_get(tabla_segmentos_proceso, i);
-			
+
 			if (!seg->esta_en_swap)
 			{
 				int cant_bloques_necesarios = seg->limite / tamanio_bloque_swap;
-				if (seg->limite % tamanio_bloque_swap != 0) cant_bloques_necesarios++;
+				if (seg->limite % tamanio_bloque_swap != 0)
+					cant_bloques_necesarios++;
 
 				t_swap_segmento *swap_seg = malloc(sizeof(t_swap_segmento));
 				swap_seg->id_segmento = seg->id;
@@ -932,7 +933,7 @@ void suspender_proceso()
 
 					// Esperar respuesta de SWAP
 					sem_wait(&sem_respuesta_swap);
-					
+
 					free(datos_bloque);
 					offset_contenido += bytes_a_copiar;
 				}
@@ -980,7 +981,7 @@ void des_suspender_proceso()
 		for (int i = 0; i < list_size(proceso->tabla_swap_segmentos); i++)
 		{
 			t_swap_segmento *swap_seg = list_get(proceso->tabla_swap_segmentos, i);
-			
+
 			t_segmento *seg = buscar_segmento(proceso->contexto.segmentos, swap_seg->id_segmento);
 
 			t_hueco *hueco = obtener_hueco_libre(seg->limite);
@@ -1064,7 +1065,7 @@ void finalizar_proceso()
 			t_segmento *seg_a_eliminar = list_remove(tabla_segmentos_proceso, 0);
 			liberar_segmento(seg_a_eliminar);
 		}
-		
+
 		list_destroy(tabla_segmentos_proceso);
 
 		liberar_instrucciones(proceso);
@@ -1365,23 +1366,23 @@ void recibir_operaciones_ms(int conexion)
 
 		switch (cod_op)
 		{
-			case CONFIRMACION_LECTURA:
-				t_list *paq_resp = recibir_paquete(conexion);
-				char *contenido = (char *)list_get(paq_resp, 0);
-				memcpy(buffer_lectura_ms, contenido, strlen(contenido) + 1);
-				sem_post(&sem_lectura_ms);
-				list_destroy_and_destroy_elements(paq_resp, free);
-				break;
+		case CONFIRMACION_LECTURA:
+			t_list *paq_resp = recibir_paquete(conexion);
+			char *contenido = (char *)list_get(paq_resp, 0);
+			memcpy(buffer_lectura_ms, contenido, strlen(contenido) + 1);
+			sem_post(&sem_lectura_ms);
+			list_destroy_and_destroy_elements(paq_resp, free);
+			break;
 
-			case CONFIRMACION_ESCRITURA:
-				sem_post(&sem_escritura_ms);
-				break;
+		case CONFIRMACION_ESCRITURA:
+			sem_post(&sem_escritura_ms);
+			break;
 
-			default:
-				log_error(logger, "MS se ha desconectado");
-				notificar_memoria_corrupta();
-				close(conexion);
-				return;
+		default:
+			log_error(logger, "MS se ha desconectado");
+			notificar_memoria_corrupta();
+			close(conexion);
+			return;
 		}
 	}
 }
@@ -1424,7 +1425,7 @@ void *atender_swap(void *arg)
 
 	cantidad_bloques_swap = tamanio_total / tamanio_bloque_swap;
 	bitmap_swap = malloc(cantidad_bloques_swap * sizeof(bool));
-	for(int i = 0; i < cantidad_bloques_swap; i++)
+	for (int i = 0; i < cantidad_bloques_swap; i++)
 	{
 		bitmap_swap[i] = false;
 	}
@@ -1461,12 +1462,9 @@ void recibir_operaciones_swap()
 			break;
 		}
 		default:
-			if (cod_op <= 0)
-			{
-				log_error(logger, "SWAP se ha desconectado");
-				close(conexion_swap);
-				return;
-			}
+			log_error(logger, "SWAP se ha desconectado");
+			close(conexion_swap);
+			return;
 			break;
 		}
 	}
