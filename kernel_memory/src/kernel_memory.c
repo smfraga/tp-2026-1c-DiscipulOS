@@ -21,7 +21,7 @@ pthread_mutex_t mutex_bitmap_swap;
 sem_t sem_respuesta_swap;
 sem_t sem_escritura_ms;
 char *buffer_lectura_swap = NULL;
-t_alloc_pendiente alloc_pendiente = { .esta_pendiente = false };
+t_alloc_pendiente alloc_pendiente = {.esta_pendiente = false};
 
 /*---------------------------------------------------MAIN-------------------------------------------------------------*/
 
@@ -73,7 +73,7 @@ int main(int argc, char *argv[])
 	free(buffer_lectura_swap);
 
 	// Destruimos los procesos que quedaron activos
-	list_destroy_and_destroy_elements(lista_procesos, (void*)destruir_proceso_total);
+	list_destroy_and_destroy_elements(lista_procesos, (void *)destruir_proceso_total);
 
 	return 0;
 }
@@ -278,9 +278,8 @@ void responder_espacio_memoria()
 	int memoria_proceso = obtener_memoria_proceso(pid);
 	bool resultado = hay_espacio(memoria_proceso);
 
-	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_ESPACIO_MEMORIA);
+	t_paquete *nuevo_paquete = crear_paquete(resultado ? OK_ESPACIO_MEMORIA : ERROR_OUT_OF_MEMORY);
 	agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
-	agregar_a_paquete(nuevo_paquete, &resultado, sizeof(bool));
 	enviar_paquete(nuevo_paquete, conexion_ks);
 
 	eliminar_paquete(nuevo_paquete);
@@ -495,8 +494,6 @@ void responder_mem_alloc()
 	t_proceso *proceso = obtener_proceso(pid);
 	t_list *tabla_segmentos_proceso = proceso->contexto.segmentos;
 
-	bool alloc_exitoso = false;
-
 	if (buscar_segmento(tabla_segmentos_proceso, id) != NULL)
 	{
 		if (!agrandar_segmento_existente(tabla_segmentos_proceso, id, tamanio))
@@ -552,17 +549,17 @@ void ejecutar_compactacion()
 {
 	compactar();
 
-    // Avisamos que finalizó la compactación
-    t_paquete *nuevo_paquete = crear_paquete(FIN_COMPACTACION);
-    enviar_paquete(nuevo_paquete, conexion_ks);
-    eliminar_paquete(nuevo_paquete);
+	// Avisamos que finalizó la compactación
+	t_paquete *nuevo_paquete = crear_paquete(FIN_COMPACTACION);
+	enviar_paquete(nuevo_paquete, conexion_ks);
+	eliminar_paquete(nuevo_paquete);
 
 	bool exito = false;
 	if (alloc_pendiente.esta_pendiente)
 	{
 		t_proceso *proceso = obtener_proceso(alloc_pendiente.pid);
 		t_list *tabla_segmentos_proceso = proceso->contexto.segmentos;
-		
+
 		if (buscar_segmento(tabla_segmentos_proceso, alloc_pendiente.id) != NULL)
 		{
 			exito = agrandar_segmento_existente(tabla_segmentos_proceso, alloc_pendiente.id, alloc_pendiente.tamanio);
@@ -586,7 +583,8 @@ void ejecutar_compactacion()
 bool crear_segmento_nuevo(t_list *tabla_segmentos_proceso, int id, int tamanio)
 {
 	t_hueco *hueco_libre = obtener_hueco_libre(tamanio);
-	if (hueco_libre == NULL) {
+	if (hueco_libre == NULL)
+	{
 		return false;
 	}
 	eliminar_hueco(hueco_libre->base, tamanio);
@@ -603,7 +601,8 @@ bool agrandar_segmento_existente(t_list *tabla_segmentos_proceso, int id, int ta
 
 	// Hay hueco suficiente?
 	t_hueco *hueco_libre = obtener_hueco_libre(nuevo_tamanio);
-	if (hueco_libre == NULL) {
+	if (hueco_libre == NULL)
+	{
 		return false;
 	}
 
@@ -664,35 +663,40 @@ void crear_nuevo_hueco(int base, int tamanio)
 
 	list_add(lista_huecos, nuevo_hueco);
 	consolidar_huecos();
-	
+
 	pthread_mutex_unlock(&mutex_memoria_fisica);
 }
 
-bool ordenar_huecos_por_base(void *a, void *b) {
-    t_hueco *hueco_a = (t_hueco *)a;
-    t_hueco *hueco_b = (t_hueco *)b;
-    return hueco_a->base <= hueco_b->base;
+bool ordenar_huecos_por_base(void *a, void *b)
+{
+	t_hueco *hueco_a = (t_hueco *)a;
+	t_hueco *hueco_b = (t_hueco *)b;
+	return hueco_a->base <= hueco_b->base;
 }
 
-void consolidar_huecos() {
-    // Ordenamos los huecos por su dirección base de menor a mayor
-    list_sort(lista_huecos, ordenar_huecos_por_base);
+void consolidar_huecos()
+{
+	// Ordenamos los huecos por su dirección base de menor a mayor
+	list_sort(lista_huecos, ordenar_huecos_por_base);
 
-    int i = 0;
-    while (i < list_size(lista_huecos) - 1) {
-        t_hueco *actual = list_get(lista_huecos, i);
-        t_hueco *siguiente = list_get(lista_huecos, i + 1);
+	int i = 0;
+	while (i < list_size(lista_huecos) - 1)
+	{
+		t_hueco *actual = list_get(lista_huecos, i);
+		t_hueco *siguiente = list_get(lista_huecos, i + 1);
 
-        // ¿El hueco actual termina justo donde empieza el siguiente?
-        if (actual->base + actual->tamanio == siguiente->base) {
-            // Fusionamos: el actual absorbe el tamaño del siguiente
-            actual->tamanio += siguiente->tamanio;
-            list_remove_and_destroy_element(lista_huecos, i + 1, free);
-            
-        } else {
-            i++;
-        }
-    }
+		// ¿El hueco actual termina justo donde empieza el siguiente?
+		if (actual->base + actual->tamanio == siguiente->base)
+		{
+			// Fusionamos: el actual absorbe el tamaño del siguiente
+			actual->tamanio += siguiente->tamanio;
+			list_remove_and_destroy_element(lista_huecos, i + 1, free);
+		}
+		else
+		{
+			i++;
+		}
+	}
 }
 
 t_segmento *buscar_segmento(t_list *tabla_segmentos_proceso, int id_buscado)
@@ -710,24 +714,24 @@ t_segmento *buscar_segmento(t_list *tabla_segmentos_proceso, int id_buscado)
 
 t_hueco *obtener_hueco_libre(int tamanio)
 {
-    pthread_mutex_lock(&mutex_memoria_fisica);
+	pthread_mutex_lock(&mutex_memoria_fisica);
 
-    if (!hay_hueco_suficiente(tamanio))
-    {
-        pthread_mutex_unlock(&mutex_memoria_fisica);
+	if (!hay_hueco_suficiente(tamanio))
+	{
+		pthread_mutex_unlock(&mutex_memoria_fisica);
 
-        // Avisamos que se va a compactar
-        t_paquete *paquete = crear_paquete(PETICION_COMPACTACION);
-        enviar_paquete(paquete, conexion_ks);
-        eliminar_paquete(paquete);
+		// Avisamos que se va a compactar
+		t_paquete *paquete = crear_paquete(PETICION_COMPACTACION);
+		enviar_paquete(paquete, conexion_ks);
+		eliminar_paquete(paquete);
 
 		return NULL;
-    }
+	}
 
 	// Buscamos el hueco
-    t_hueco *hueco_elegido = implementar_algoritmo_seleccion_hueco(tamanio);
-    
-    pthread_mutex_unlock(&mutex_memoria_fisica);
+	t_hueco *hueco_elegido = implementar_algoritmo_seleccion_hueco(tamanio);
+
+	pthread_mutex_unlock(&mutex_memoria_fisica);
 
 	return hueco_elegido;
 }
@@ -1218,7 +1222,7 @@ void liberar_proceso(t_proceso *proceso)
 		for (int i = 0; i < list_size(proceso->tabla_swap_segmentos); i++)
 		{
 			t_swap_segmento *swap_seg = list_get(proceso->tabla_swap_segmentos, i);
-			
+
 			// Limpiamos el bitmap de SWAP liberando los bloques que usaba el proceso
 			pthread_mutex_lock(&mutex_bitmap_swap);
 			for (int j = 0; j < list_size(swap_seg->bloques); j++)
@@ -1257,7 +1261,7 @@ void destruir_proceso_total(t_proceso *proceso)
 		for (int i = 0; i < list_size(proceso->tabla_swap_segmentos); i++)
 		{
 			t_swap_segmento *swap_seg = list_get(proceso->tabla_swap_segmentos, i);
-			
+
 			pthread_mutex_lock(&mutex_bitmap_swap);
 			for (int j = 0; j < list_size(swap_seg->bloques); j++)
 			{
@@ -1640,12 +1644,12 @@ void recibir_operaciones_swap()
 /*
 TODO:
 1. Simulación de Delays Obligatorios
-El enunciado define explícitamente parámetros en el archivo de configuración para simular los tiempos de hardware. 
+El enunciado define explícitamente parámetros en el archivo de configuración para simular los tiempos de hardware.
 En tu código actual, los estás leyendo pero no los estás aplicando:
 
-INSTRUCTION_DELAY: En responder_instruccion, debes meter un retardo (usando usleep o similar) antes de contestar a la CPU. 
+INSTRUCTION_DELAY: En responder_instruccion, debes meter un retardo (usando usleep o similar) antes de contestar a la CPU.
 El enunciado dice: "Tiempo en milisegundos que se debe esperar antes de contestar una petición de instrucción".
 
-COMPACTION_DELAY: En tu función compactar(), ordenas los segmentos y reacomodas la memoria instantáneamente. 
+COMPACTION_DELAY: En tu función compactar(), ordenas los segmentos y reacomodas la memoria instantáneamente.
 Te falta simular el tiempo que tarda el hardware en mover esos bloques físicos antes de darla por finalizada.
 */
