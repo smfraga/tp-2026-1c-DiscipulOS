@@ -51,8 +51,8 @@ t_memory_stick *obtener_memory_stick(int direccion_fisica);
 void responder_escritura_memoria();
 void escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos);
 void responder_mem_alloc();
-void crear_segmento_nuevo(t_list *tabla_segmentos_proceso, int id, int tamanio);
-void agrandar_segmento_existente(t_list *tabla_segmentos_proceso, int id, int tamanio_agrandar);
+bool crear_segmento_nuevo(t_list *tabla_segmentos_proceso, int id, int tamanio);
+bool agrandar_segmento_existente(t_list *tabla_segmentos_proceso, int id, int tamanio_agrandar);
 void crear_nuevo_hueco(int base, int tamanio);
 t_segmento *buscar_segmento(t_list *tabla_segmentos_proceso, int id_buscado);
 t_hueco *obtener_hueco_libre(int tamanio);
@@ -72,7 +72,7 @@ void finalizar_proceso();
 void liberar_segmento(t_segmento *seg_a_eliminar);
 void liberar_instrucciones(t_proceso *proceso);
 void liberar_proceso(t_proceso *proceso);
-bool ordenar_huecos_por_base(t_hueco *hueco_a, t_hueco *hueco_b);
+bool ordenar_huecos_por_base(void *a, void *b);
 void consolidar_huecos();
 
 /*---------------------------------------------------CPU-------------------------------------------------------------*/
@@ -90,7 +90,7 @@ void *atender_memory_stick(void *conexion);
 void notificar_aumento_memoria(); 
 void actualizar_hueco(int base_nuevo_ms, int tamanio_nuevo_ms);
 int obtener_direccion_fisica();
-void recibir_operaciones_ms(int conexion);
+void recibir_operaciones_ms(t_memory_stick *ms);
 void notificar_memoria_corrupta();
 int obtener_tamanio_total_ms();
 

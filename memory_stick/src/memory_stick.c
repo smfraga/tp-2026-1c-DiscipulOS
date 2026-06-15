@@ -82,6 +82,8 @@ void procesar_lectura(int conexion)
 
     t_paquete* respuesta = crear_paquete(CONFIRMACION_LECTURA);
     agregar_a_paquete(respuesta, contenido_leido, tamanio_a_leer);
+	// TODO: Deberias mandarme el tamanio a leer como un int.
+	agregar_a_paquete(respuesta, &tamanio_a_leer, sizeof(uint32_t));
     enviar_paquete(respuesta, conexion);
     eliminar_paquete(respuesta);
 

@@ -72,18 +72,17 @@ typedef enum
     CREAR_PROCESO,
     RESPUESTA_CREAR_PROCESO,
     CONSULTA_ESPACIO_MEMORIA,
-    RESPUESTA_ESPACIO_MEMORIA,
     SUSPENDER_PROCESO,
     DES_SUSPENDER_PROCESO,
     SOLICITUD_MEM_ALLOC,
     RESPUESTA_MEM_ALLOC,
     MEMORIA_CORRUPTA,
-    PETICION_COMPACTACION, // KM le manda al KS la peticion de compactacion
-    FIN_COMPACTACION,  // KM le avisa al KS que finalizo la compactacion
-    EJECUTAR_COMPACTACION,  // este manda KS a KM cuando las CPU estan vacías y puede iniciar la compactacion.
+    PETICION_COMPACTACION,
+    FIN_COMPACTACION,
+    EJECUTAR_COMPACTACION,
     DESALOJO_COMPACTACION,
- //   OK_ESPACIO_MEMORIA,   // la respuesta de des suspender proceso. aca me tenes q mandar el PID. 
- //   ERROR_OUT_OF_MEMORY, // LO CONTRARIO A OK ESPACIO MEMORIA
+    OK_ESPACIO_MEMORIA,
+    ERROR_OUT_OF_MEMORY,
     
     SOLICITUD_MEM_FREE,
     CONFIRMACION_MEM_FREE,

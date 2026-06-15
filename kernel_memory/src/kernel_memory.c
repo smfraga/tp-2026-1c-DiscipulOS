@@ -20,7 +20,7 @@ bool *bitmap_swap;
 pthread_mutex_t mutex_bitmap_swap;
 sem_t sem_respuesta_swap;
 sem_t sem_compactacion;
-char *buffer_lectura_swap;
+char *buffer_lectura_swap = NULL;
 sem_t sem_escritura_ms;
 sem_t sem_lectura_ms;
 char *buffer_lectura_ms;
@@ -38,6 +38,8 @@ int main(int argc, char *argv[])
 	sem_init(&sem_compactacion, 0, 0);
 	sem_init(&sem_lectura_ms, 0, 0);
 	sem_init(&sem_escritura_ms, 0, 0);
+
+	buffer_lectura_swap = malloc(sizeof(char));
 
 	char *puerto;
 	char *archivo_config = argv[1];
@@ -499,32 +501,55 @@ void responder_mem_alloc()
 	t_proceso *proceso = obtener_proceso(pid);
 	t_list *tabla_segmentos_proceso = proceso->contexto.segmentos;
 
+	bool alloc_exitoso = false;
+
 	if (buscar_segmento(tabla_segmentos_proceso, id) != NULL)
 	{
-		agrandar_segmento_existente(tabla_segmentos_proceso, id, tamanio);
+		alloc_exitoso = agrandar_segmento_existente(tabla_segmentos_proceso, id, tamanio);
 	}
 	else
 	{
-		crear_segmento_nuevo(tabla_segmentos_proceso, id, tamanio);
-		log_info(logger, "## PID: %d - Segmento Creado %d - Tamaño: %d", pid, id, tamanio);
+		alloc_exitoso = crear_segmento_nuevo(tabla_segmentos_proceso, id, tamanio);
+		if (alloc_exitoso)
+		{
+			log_info(logger, "## PID: %d - Segmento Creado %d - Tamaño: %d", pid, id, tamanio);
+		}
 	}
 
-	t_paquete *paquete_nuevo = crear_paquete(RESPUESTA_MEM_ALLOC);
-	agregar_a_paquete(paquete_nuevo, &pid, sizeof(int));
-	enviar_paquete(paquete_nuevo, conexion_ks);
+	if (!alloc_exitoso) {
+		log_error(logger, "## PID: %d - Error: Out of Memory al intentar alocar/agrandar segmento %d de tamaño %d", pid, id, tamanio);
+	}
 
-	eliminar_paquete(paquete_nuevo);
+	if (alloc_exitoso)
+	{
+		t_paquete *paquete_nuevo = crear_paquete(OK_ESPACIO_MEMORIA);
+		agregar_a_paquete(paquete_nuevo, &pid, sizeof(int));
+		enviar_paquete(paquete_nuevo, conexion_ks);
+		eliminar_paquete(paquete_nuevo);
+	}
+	else
+	{
+		t_paquete *paquete_nuevo = crear_paquete(ERROR_OUT_OF_MEMORY);
+		agregar_a_paquete(paquete_nuevo, &pid, sizeof(int));
+		enviar_paquete(paquete_nuevo, conexion_ks);
+		eliminar_paquete(paquete_nuevo);
+	}
 	list_destroy_and_destroy_elements(paquete, free);
 }
 
-void crear_segmento_nuevo(t_list *tabla_segmentos_proceso, int id, int tamanio)
+bool crear_segmento_nuevo(t_list *tabla_segmentos_proceso, int id, int tamanio)
 {
 	t_hueco *hueco_libre = obtener_hueco_libre(tamanio);
+	if (hueco_libre == NULL) {
+		return false;
+	}
 	eliminar_hueco(hueco_libre->base, hueco_libre->tamanio);
 	crear_segmento(tabla_segmentos_proceso, hueco_libre->base, id, tamanio);
+
+	return true;
 }
 
-void agrandar_segmento_existente(t_list *tabla_segmentos_proceso, int id, int tamanio_agrandar)
+bool agrandar_segmento_existente(t_list *tabla_segmentos_proceso, int id, int tamanio_agrandar)
 {
 	t_segmento *segmento = buscar_segmento(tabla_segmentos_proceso, id);
 	int tamanio_actual = segmento->limite;
@@ -561,6 +586,9 @@ void agrandar_segmento_existente(t_list *tabla_segmentos_proceso, int id, int ta
 
 	// Caso 2: No hay un hueco suficiente, hay que recolocar el segmento.
 	t_hueco *hueco_libre = obtener_hueco_libre(nuevo_tamanio);
+	if (hueco_libre == NULL) {
+		return false;
+	}
 
 	int nueva_base = hueco_libre->base;
 	int base_vieja = segmento->base;
@@ -591,7 +619,9 @@ void crear_nuevo_hueco(int base, int tamanio)
 	pthread_mutex_unlock(&mutex_memoria_fisica);
 }
 
-bool ordenar_huecos_por_base(t_hueco *hueco_a, t_hueco *hueco_b) {
+bool ordenar_huecos_por_base(void *a, void *b) {
+    t_hueco *hueco_a = (t_hueco *)a;
+    t_hueco *hueco_b = (t_hueco *)b;
     return hueco_a->base <= hueco_b->base;
 }
 
@@ -1017,16 +1047,8 @@ void des_suspender_proceso()
 			t_hueco *hueco = obtener_hueco_libre(seg->limite);
 
 			seg->base = hueco->base;
-			if (hueco->tamanio == seg->limite)
-			{
-				list_remove_element(lista_huecos, hueco);
-				free(hueco);
-			}
-			else
-			{
-				hueco->base += seg->limite;
-				hueco->tamanio -= seg->limite;
-			}
+
+			eliminar_hueco(hueco->base, seg->limite);
 
 			pthread_mutex_lock(&mutex_memoria_fisica);
 			list_add(tabla_segmentos, seg);
@@ -1337,7 +1359,7 @@ void *atender_memory_stick(void *conexion)
 	list_destroy_and_destroy_elements(datos_memory_stick, free);
 	free(conexion);
 
-	recibir_operaciones_ms(conex_ms);
+	recibir_operaciones_ms(ms);
 
 	return NULL;
 }
@@ -1388,18 +1410,23 @@ int obtener_direccion_fisica()
 	}
 }
 
-void recibir_operaciones_ms(int conexion)
+void recibir_operaciones_ms(t_memory_stick *ms)
 {
 	while (1)
 	{
-		int cod_op = recibir_operacion(conexion);
+		int cod_op = recibir_operacion(ms->conexion);
 
 		switch (cod_op)
 		{
 		case CONFIRMACION_LECTURA:
-			t_list *paq_resp = recibir_paquete(conexion);
+			t_list *paq_resp = recibir_paquete(ms->conexion);
 			char *contenido = (char *)list_get(paq_resp, 0);
-			memcpy(buffer_lectura_ms, contenido, strlen(contenido) + 1);
+			int tamanio_leido = *(int *)list_get(paq_resp, 1);
+
+			// Agrandamos el tamanio del buffer para que entre el contenido leido de la MS
+			buffer_lectura_ms = realloc(buffer_lectura_ms, tamanio_leido);
+
+			memcpy(buffer_lectura_ms, contenido, tamanio_leido);
 			sem_post(&sem_lectura_ms);
 			list_destroy_and_destroy_elements(paq_resp, free);
 			break;
@@ -1411,7 +1438,11 @@ void recibir_operaciones_ms(int conexion)
 		default:
 			log_error(logger, "MS se ha desconectado");
 			notificar_memoria_corrupta();
-			close(conexion);
+			close(ms->conexion);
+			pthread_mutex_lock(&mutex_memoria_fisica);
+			list_remove_element(lista_memory_sticks, ms);
+			free(ms);
+			pthread_mutex_unlock(&mutex_memoria_fisica);
 			return;
 		}
 	}
