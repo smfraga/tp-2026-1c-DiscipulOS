@@ -585,7 +585,35 @@ void crear_nuevo_hueco(int base, int tamanio)
 
 	pthread_mutex_lock(&mutex_memoria_fisica);
 	list_add(lista_huecos, nuevo_hueco);
+	
+	consolidar_huecos();
+	
 	pthread_mutex_unlock(&mutex_memoria_fisica);
+}
+
+bool ordenar_huecos_por_base(t_hueco *hueco_a, t_hueco *hueco_b) {
+    return hueco_a->base <= hueco_b->base;
+}
+
+void consolidar_huecos() {
+    // Ordenamos los huecos por su dirección base de menor a mayor
+    list_sort(lista_huecos, ordenar_huecos_por_base);
+
+    int i = 0;
+    while (i < list_size(lista_huecos) - 1) {
+        t_hueco *actual = list_get(lista_huecos, i);
+        t_hueco *siguiente = list_get(lista_huecos, i + 1);
+
+        // ¿El hueco actual termina justo donde empieza el siguiente?
+        if (actual->base + actual->tamanio == siguiente->base) {
+            // Fusionamos: el actual absorbe el tamaño del siguiente
+            actual->tamanio += siguiente->tamanio;
+            list_remove_and_destroy_element(lista_huecos, i + 1, free);
+            
+        } else {
+            i++;
+        }
+    }
 }
 
 t_segmento *buscar_segmento(t_list *tabla_segmentos_proceso, int id_buscado)
@@ -604,32 +632,34 @@ t_segmento *buscar_segmento(t_list *tabla_segmentos_proceso, int id_buscado)
 
 t_hueco *obtener_hueco_libre(int tamanio)
 {
-	pthread_mutex_lock(&mutex_memoria_fisica);
+    pthread_mutex_lock(&mutex_memoria_fisica);
 
-	if (!hay_hueco_suficiente(tamanio))
-	{
-		pthread_mutex_unlock(&mutex_memoria_fisica);
+    if (!hay_hueco_suficiente(tamanio))
+    {
+        pthread_mutex_unlock(&mutex_memoria_fisica);
 
-		// Avisamos que se va a compactar
-		t_paquete *paquete = crear_paquete(PETICION_COMPACTACION);
-		enviar_paquete(paquete, conexion_ks);
-		eliminar_paquete(paquete);
+        // Avisamos que se va a compactar
+        t_paquete *paquete = crear_paquete(PETICION_COMPACTACION);
+        enviar_paquete(paquete, conexion_ks);
+        eliminar_paquete(paquete);
 
-		// Esperamos a que nos confirme para compactar
-		sem_wait(&sem_compactacion);
-		compactar();
+        // Esperamos a que nos confirme el KS (CPUs desalojadas)
+        sem_wait(&sem_compactacion);
+        
+        pthread_mutex_lock(&mutex_memoria_fisica);
+        compactar();
 
-		// Avisamos que finalizo la compactacion
-		t_paquete *nuevo_paquete = crear_paquete(FIN_COMPACTACION);
-		enviar_paquete(nuevo_paquete, conexion_ks);
-		eliminar_paquete(nuevo_paquete);
+        // Avisamos que finalizó la compactación
+        t_paquete *nuevo_paquete = crear_paquete(FIN_COMPACTACION);
+        enviar_paquete(nuevo_paquete, conexion_ks);
+        eliminar_paquete(nuevo_paquete);
+    }
 
-		pthread_mutex_lock(&mutex_memoria_fisica);
-	}
-
-	t_hueco *hueco_elegido = implementar_algoritmo_seleccion_hueco(tamanio);
-	pthread_mutex_unlock(&mutex_memoria_fisica);
-	return hueco_elegido;
+    // Buscamos el hueco
+    t_hueco *hueco_elegido = implementar_algoritmo_seleccion_hueco(tamanio);
+    
+    pthread_mutex_unlock(&mutex_memoria_fisica);
+    return hueco_elegido;
 }
 
 bool hay_hueco_suficiente(int tamanio)
@@ -1469,3 +1499,16 @@ void recibir_operaciones_swap()
 		}
 	}
 }
+
+/*
+TODO:
+1. Simulación de Delays Obligatorios
+El enunciado define explícitamente parámetros en el archivo de configuración para simular los tiempos de hardware. 
+En tu código actual, los estás leyendo pero no los estás aplicando:
+
+INSTRUCTION_DELAY: En responder_instruccion, debes meter un retardo (usando usleep o similar) antes de contestar a la CPU. 
+El enunciado dice: "Tiempo en milisegundos que se debe esperar antes de contestar una petición de instrucción".
+
+COMPACTION_DELAY: En tu función compactar(), ordenas los segmentos y reacomodas la memoria instantáneamente. 
+Te falta simular el tiempo que tarda el hardware en mover esos bloques físicos antes de darla por finalizada.
+*/

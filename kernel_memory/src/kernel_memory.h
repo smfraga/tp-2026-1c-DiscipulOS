@@ -72,6 +72,9 @@ void finalizar_proceso();
 void liberar_segmento(t_segmento *seg_a_eliminar);
 void liberar_instrucciones(t_proceso *proceso);
 void liberar_proceso(t_proceso *proceso);
+bool ordenar_huecos_por_base(t_hueco *hueco_a, t_hueco *hueco_b);
+void consolidar_huecos();
+
 /*---------------------------------------------------CPU-------------------------------------------------------------*/
 void *atender_cpu(void *conexion);
 void recibir_operaciones_cpu(int conexion);
