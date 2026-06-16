@@ -21,7 +21,7 @@ pthread_mutex_t mutex_bitmap_swap;
 sem_t sem_respuesta_swap;
 sem_t sem_escritura_ms;
 char *buffer_lectura_swap = NULL;
-t_alloc_pendiente alloc_pendiente = {.esta_pendiente = false};
+t_compactacion_pendiente compactacion_pendiente = {.esta_pendiente = false};
 
 /*---------------------------------------------------MAIN-------------------------------------------------------------*/
 
@@ -150,10 +150,6 @@ void recibir_operaciones_ks()
 			crear_proceso();
 			break;
 
-		case CONSULTA_ESPACIO_MEMORIA:
-			responder_espacio_memoria();
-			break;
-
 		case SOLICITUD_LECTURA_MEMORIA:
 			responder_lectura_memoria();
 			break;
@@ -268,22 +264,6 @@ t_list *cargar_instrucciones(char *ruta_completa)
 
 	fclose(archivo);
 	return instrucciones;
-}
-
-void responder_espacio_memoria()
-{
-	t_list *paquete = recibir_paquete(conexion_ks);
-	int pid = *(int *)list_get(paquete, 0);
-
-	int memoria_proceso = obtener_memoria_proceso(pid);
-	bool resultado = hay_espacio(memoria_proceso);
-
-	t_paquete *nuevo_paquete = crear_paquete(resultado ? OK_ESPACIO_MEMORIA : ERROR_OUT_OF_MEMORY);
-	agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
-	enviar_paquete(nuevo_paquete, conexion_ks);
-
-	eliminar_paquete(nuevo_paquete);
-	list_destroy_and_destroy_elements(paquete, free);
 }
 
 int obtener_memoria_proceso(int pid)
@@ -491,47 +471,42 @@ void responder_mem_alloc()
 	int id = *(int *)list_get(paquete, 1);
 	int tamanio = *(int *)list_get(paquete, 2);
 
+	int memoria_proceso = obtener_memoria_proceso(pid);
+	if (!hay_espacio(memoria_proceso))
+	{
+		t_paquete *nuevo_paquete = crear_paquete(ERROR_MEM_ALLOC);
+		agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
+		enviar_paquete(nuevo_paquete, conexion_ks);
+
+		log_error(logger, "El proceso %d no tiene espacio para el segmento %d", pid, id);
+
+		eliminar_paquete(nuevo_paquete);
+		list_destroy_and_destroy_elements(paquete, free);
+
+		return;
+	}
+
 	t_proceso *proceso = obtener_proceso(pid);
 	t_list *tabla_segmentos_proceso = proceso->contexto.segmentos;
 
-	if (buscar_segmento(tabla_segmentos_proceso, id) != NULL)
+	if (!crear_segmento_nuevo(tabla_segmentos_proceso, id, tamanio))
 	{
-		if (!agrandar_segmento_existente(tabla_segmentos_proceso, id, tamanio))
-		{
-			// Si no se puede agrandar de forma contigua, guardamos pendiente
-			alloc_pendiente.pid = pid;
-			alloc_pendiente.id = id;
-			alloc_pendiente.tamanio = tamanio;
-			alloc_pendiente.esta_pendiente = true;
-		}
-		else
-		{
-			t_paquete *paquete_nuevo = crear_paquete(OK_MEM_ALLOC);
-			agregar_a_paquete(paquete_nuevo, &pid, sizeof(int));
-			enviar_paquete(paquete_nuevo, conexion_ks);
-			eliminar_paquete(paquete_nuevo);
-		}
+		// Guardamos el estado pendiente porque requiere compactar
+		compactacion_pendiente.pid = pid;
+		compactacion_pendiente.tamanio = tamanio;
+		compactacion_pendiente.esta_pendiente = true;
+		compactacion_pendiente.id_segmento = id;
 	}
 	else
 	{
-		if (!crear_segmento_nuevo(tabla_segmentos_proceso, id, tamanio))
-		{
-			// Guardamos el estado pendiente porque requiere compactar
-			alloc_pendiente.pid = pid;
-			alloc_pendiente.id = id;
-			alloc_pendiente.tamanio = tamanio;
-			alloc_pendiente.esta_pendiente = true;
-		}
-		else
-		{
-			t_paquete *paquete_nuevo = crear_paquete(OK_MEM_ALLOC);
-			agregar_a_paquete(paquete_nuevo, &pid, sizeof(int));
-			enviar_paquete(paquete_nuevo, conexion_ks);
-			eliminar_paquete(paquete_nuevo);
+		t_paquete *paquete_nuevo = crear_paquete(OK_MEM_ALLOC);
+		agregar_a_paquete(paquete_nuevo, &pid, sizeof(int));
+		enviar_paquete(paquete_nuevo, conexion_ks);
+		eliminar_paquete(paquete_nuevo);
 
-			log_info(logger, "## PID: %d - Segmento Creado %d - Tamaño: %d", pid, id, tamanio);
-		}
+		log_info(logger, "## PID: %d - Segmento Creado %d - Tamaño: %d", pid, id, tamanio);
 	}
+	
 	list_destroy_and_destroy_elements(paquete, free);
 }
 
@@ -545,29 +520,22 @@ void ejecutar_compactacion()
 	eliminar_paquete(nuevo_paquete);
 
 	bool exito = false;
-	if (alloc_pendiente.esta_pendiente)
+	if (compactacion_pendiente.esta_pendiente)
 	{
-		t_proceso *proceso = obtener_proceso(alloc_pendiente.pid);
+		t_proceso *proceso = obtener_proceso(compactacion_pendiente.pid);
 		t_list *tabla_segmentos_proceso = proceso->contexto.segmentos;
 
-		if (buscar_segmento(tabla_segmentos_proceso, alloc_pendiente.id) != NULL)
-		{
-			exito = agrandar_segmento_existente(tabla_segmentos_proceso, alloc_pendiente.id, alloc_pendiente.tamanio);
-		}
-		else
-		{
-			exito = crear_segmento_nuevo(tabla_segmentos_proceso, alloc_pendiente.id, alloc_pendiente.tamanio);
-			log_info(logger, "## PID: %d - Segmento Creado %d - Tamaño: %d", alloc_pendiente.pid, alloc_pendiente.id, alloc_pendiente.tamanio);
-		}
+		crear_segmento_nuevo(tabla_segmentos_proceso, compactacion_pendiente.id_segmento, compactacion_pendiente.tamanio);
+		log_info(logger, "## PID: %d - Segmento Creado %d - Tamaño: %d", compactacion_pendiente.pid, compactacion_pendiente.id_segmento, compactacion_pendiente.tamanio);
 	}
 
-	t_paquete *paquete_respuesta = crear_paquete(exito ? OK_ESPACIO_MEMORIA : ERROR_OUT_OF_MEMORY);
-	agregar_a_paquete(paquete_respuesta, &alloc_pendiente.pid, sizeof(int));
+	t_paquete *paquete_respuesta = crear_paquete(OK_MEM_ALLOC);
+	agregar_a_paquete(paquete_respuesta, &compactacion_pendiente.pid, sizeof(int));
 	enviar_paquete(paquete_respuesta, conexion_ks);
 	eliminar_paquete(paquete_respuesta);
 
 	// Reiniciamos el estado de control de pendientes
-	alloc_pendiente.esta_pendiente = false;
+	compactacion_pendiente.esta_pendiente = false;
 }
 
 bool crear_segmento_nuevo(t_list *tabla_segmentos_proceso, int id, int tamanio)
@@ -575,70 +543,15 @@ bool crear_segmento_nuevo(t_list *tabla_segmentos_proceso, int id, int tamanio)
 	t_hueco *hueco_libre = obtener_hueco_libre(tamanio);
 	if (hueco_libre == NULL)
 	{
+		// Avisamos que se va a compactar
+		t_paquete *paquete = crear_paquete(PETICION_COMPACTACION);
+		enviar_paquete(paquete, conexion_ks);
+		eliminar_paquete(paquete);
+		
 		return false;
 	}
 	eliminar_hueco(hueco_libre->base, tamanio);
 	crear_segmento(tabla_segmentos_proceso, hueco_libre->base, id, tamanio);
-
-	return true;
-}
-
-bool agrandar_segmento_existente(t_list *tabla_segmentos_proceso, int id, int tamanio_agrandar)
-{
-	t_segmento *segmento = buscar_segmento(tabla_segmentos_proceso, id);
-	int tamanio_actual = segmento->limite;
-	int nuevo_tamanio = tamanio_actual + tamanio_agrandar;
-
-	// Hay hueco suficiente?
-	t_hueco *hueco_libre = obtener_hueco_libre(nuevo_tamanio);
-	if (hueco_libre == NULL)
-	{
-		return false;
-	}
-
-	pthread_mutex_lock(&mutex_memoria_fisica);
-	// Hay un hueco seguido al segmento que tiene el tamanio suficiente para agrandar el segmento?
-	for (int i = 0; i < list_size(lista_huecos); i++)
-	{
-		t_hueco *hueco = list_get(lista_huecos, i);
-
-		if (hueco->base == (segmento->base + segmento->limite))
-		{
-			if (hueco->tamanio >= tamanio_agrandar)
-			{
-				if (hueco->tamanio == tamanio_agrandar)
-				{
-					list_remove_and_destroy_element(lista_huecos, i, free);
-				}
-				else
-				{
-					hueco->base += tamanio_agrandar;
-					hueco->tamanio -= tamanio_agrandar;
-				}
-				segmento->limite = nuevo_tamanio;
-				pthread_mutex_unlock(&mutex_memoria_fisica);
-
-				return true;
-			}
-		}
-	}
-	pthread_mutex_unlock(&mutex_memoria_fisica);
-
-	int nueva_base = hueco_libre->base;
-	int base_vieja = segmento->base;
-
-	// Ocupamos el nuevo espacio, movemos los bytes actuales y liberamos el bloque viejo
-	eliminar_hueco(nueva_base, nuevo_tamanio);
-	pthread_mutex_lock(&mutex_memoria_fisica);
-	mover_datos_fisicos(base_vieja, nueva_base, tamanio_actual);
-	pthread_mutex_unlock(&mutex_memoria_fisica);
-	crear_nuevo_hueco(base_vieja, tamanio_actual);
-
-	// Actualizamos el descriptor del segmento
-	segmento->base = nueva_base;
-	segmento->limite = nuevo_tamanio;
-
-	log_debug(logger, "Se agrando el segmento existente con id: %d", id);
 
 	return true;
 }
@@ -709,12 +622,6 @@ t_hueco *obtener_hueco_libre(int tamanio)
 	if (!hay_hueco_suficiente(tamanio))
 	{
 		pthread_mutex_unlock(&mutex_memoria_fisica);
-
-		// Avisamos que se va a compactar
-		t_paquete *paquete = crear_paquete(PETICION_COMPACTACION);
-		enviar_paquete(paquete, conexion_ks);
-		eliminar_paquete(paquete);
-
 		return NULL;
 	}
 

@@ -38,10 +38,10 @@ typedef struct
 
 typedef struct {
     int pid;
-    int id;
-    int tamanio;
     bool esta_pendiente;
-} t_alloc_pendiente;
+	int id_segmento;
+	int tamanio;
+} t_compactacion_pendiente;
 
 /*---------------------------------------------------MAIN-------------------------------------------------------------*/
 void esperar_conexiones(int server_fd);
