@@ -24,6 +24,8 @@ sem_t sem_escritura_ms;
 char *buffer_lectura_swap = NULL;
 t_compactacion_pendiente compactacion_pendiente = {.esta_pendiente = false};
 pthread_mutex_t mutex_lectura_swap;
+int instruction_delay;
+int compaction_delay;
 
 /*---------------------------------------------------MAIN-------------------------------------------------------------*/
 
@@ -55,6 +57,8 @@ int main(int argc, char *argv[])
 	scripts_basepath = config_get_string_value(config, "SCRIPTS_BASEPATH");
 	allocation_strategy = config_get_string_value(config, "ALLOCATION_STRATEGY");
 	tamanio_max_segmento = config_get_int_value(config, "SEGMENT_MAX_SIZE");
+	instruction_delay = config_get_int_value(config, "INSTRUCTION_DELAY");
+	compaction_delay = config_get_int_value(config, "COMPACTION_DELAY");
 
 	int server_fd = iniciar_servidor(puerto);
 
@@ -649,6 +653,9 @@ bool hay_hueco_suficiente(int tamanio)
 
 void compactar()
 {
+	// Compaction delay
+	usleep(delay_comp * 1000);
+
 	log_debug(logger, "## Compactación: Se ha iniciado el proceso");
 
 	// Ordenar segmentos por base actual para no pisar datos
@@ -1026,14 +1033,15 @@ void des_suspender_proceso()
 				}
 
 				sem_wait(&sem_lectura_swap);
+
 				pthread_mutex_lock(&mutex_memoria_fisica);
 				escribir_contenido(seg->base + offset_contenido, bytes_a_escribir, buffer_lectura_swap);
 				pthread_mutex_unlock(&mutex_memoria_fisica);
 
-				pthread_mutex_unlock(&mutex_lectura_swap);
-
 				free(buffer_lectura_swap);
 				buffer_lectura_swap = NULL;
+
+				pthread_mutex_unlock(&mutex_lectura_swap);
 
 				offset_contenido += bytes_a_escribir;
 
@@ -1305,6 +1313,9 @@ void responder_instruccion(int conexion)
 	t_list *paquete = recibir_paquete(conexion);
 	int pid = *(int *)list_get(paquete, 0);
 	uint32_t pc = *(uint32_t *)list_get(paquete, 1);
+
+	// Instruction delay
+	usleep(instruction_delay * 1000);
 
 	char *instruccion = obtener_instruccion(pid, pc);
 
