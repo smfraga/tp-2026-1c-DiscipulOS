@@ -1562,16 +1562,3 @@ void recibir_operaciones_swap()
 		}
 	}
 }
-
-/*
-TODO:
-1. Simulación de Delays Obligatorios
-El enunciado define explícitamente parámetros en el archivo de configuración para simular los tiempos de hardware.
-En tu código actual, los estás leyendo pero no los estás aplicando:
-
-INSTRUCTION_DELAY: En responder_instruccion, debes meter un retardo (usando usleep o similar) antes de contestar a la CPU.
-El enunciado dice: "Tiempo en milisegundos que se debe esperar antes de contestar una petición de instrucción".
-
-COMPACTION_DELAY: En tu función compactar(), ordenas los segmentos y reacomodas la memoria instantáneamente.
-Te falta simular el tiempo que tarda el hardware en mover esos bloques físicos antes de darla por finalizada.
-*/
