@@ -519,7 +519,6 @@ void ejecutar_compactacion()
 	enviar_paquete(nuevo_paquete, conexion_ks);
 	eliminar_paquete(nuevo_paquete);
 
-	bool exito = false;
 	if (compactacion_pendiente.esta_pendiente)
 	{
 		t_proceso *proceso = obtener_proceso(compactacion_pendiente.pid);
@@ -984,6 +983,20 @@ void des_suspender_proceso()
 	t_list *paquete = recibir_paquete(conexion_ks);
 	int pid = *(int *)list_get(paquete, 0);
 
+	int memoria_proceso = obtener_memoria_proceso(pid);
+	if (!hay_espacio(memoria_proceso))
+	{
+		t_paquete *nuevo_paquete = crear_paquete(ERROR_DES_SUSPENCION);
+		agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
+		enviar_paquete(nuevo_paquete, conexion_ks);
+
+		log_error(logger, "El proceso %d no tiene espacio para el segmento %d", pid, id);
+
+		eliminar_paquete(nuevo_paquete);
+		list_destroy_and_destroy_elements(paquete, free);
+		return;
+	}
+
 	t_proceso *proceso = obtener_proceso(pid);
 	if (proceso != NULL && proceso->esta_en_swap)
 	{
@@ -1051,6 +1064,11 @@ void des_suspender_proceso()
 
 		proceso->esta_en_swap = false;
 		log_info(logger, "## PID: %d - Proceso Des-Suspendido", pid);
+
+		t_paquete *nuevo_paquete = crear_paquete(OK_DES_SUSPENCION);
+		agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
+		enviar_paquete(nuevo_paquete, conexion_ks);
+		eliminar_paquete(nuevo_paquete);
 	}
 
 	list_destroy_and_destroy_elements(paquete, free);

@@ -44,6 +44,7 @@ typedef struct {
 } t_compactacion_pendiente;
 
 /*---------------------------------------------------MAIN-------------------------------------------------------------*/
+int main(int argc, char *argv[]);
 void esperar_conexiones(int server_fd);
 
 /*---------------------------------------------------KERNEL SCHEDULER-------------------------------------------------------------*/
@@ -52,7 +53,6 @@ void recibir_operaciones_ks();
 void crear_proceso();
 void inicializar_contexto(t_contexto_ejecucion *contexto);
 t_list *cargar_instrucciones(char *ruta_completa);
-void responder_espacio_memoria();
 int obtener_memoria_proceso(int pid);
 bool hay_espacio(int bytes);
 void responder_lectura_memoria();
@@ -61,9 +61,11 @@ t_memory_stick *obtener_memory_stick(int direccion_fisica);
 void responder_escritura_memoria();
 void escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos);
 void responder_mem_alloc();
+void ejecutar_compactacion();
 bool crear_segmento_nuevo(t_list *tabla_segmentos_proceso, int id, int tamanio);
-bool agrandar_segmento_existente(t_list *tabla_segmentos_proceso, int id, int tamanio_agrandar);
 void crear_nuevo_hueco(int base, int tamanio);
+bool ordenar_huecos_por_base(void *a, void *b);
+void consolidar_huecos();
 t_segmento *buscar_segmento(t_list *tabla_segmentos_proceso, int id_buscado);
 t_hueco *obtener_hueco_libre(int tamanio);
 bool hay_hueco_suficiente(int tamanio);
@@ -82,9 +84,6 @@ void finalizar_proceso();
 void liberar_segmento(t_segmento *seg_a_eliminar);
 void liberar_instrucciones(t_proceso *proceso);
 void liberar_proceso(t_proceso *proceso);
-bool ordenar_huecos_por_base(void *a, void *b);
-void consolidar_huecos();
-void ejecutar_compactacion();
 void destruir_proceso_total(t_proceso *proceso);
 
 /*---------------------------------------------------CPU-------------------------------------------------------------*/
@@ -99,7 +98,7 @@ char *obtener_instruccion(int pid, uint32_t pc);
 
 /*---------------------------------------------------MEMORY STICK-------------------------------------------------------------*/
 void *atender_memory_stick(void *conexion);
-void notificar_aumento_memoria(); 
+void notificar_aumento_memoria();
 void actualizar_hueco(int base_nuevo_ms, int tamanio_nuevo_ms);
 int obtener_direccion_fisica();
 void recibir_operaciones_ms(t_memory_stick *ms);
