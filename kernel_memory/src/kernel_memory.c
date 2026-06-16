@@ -316,7 +316,7 @@ void responder_lectura_memoria()
 	int tamanio = *(int *)list_get(paquete, 2);
 
 	pthread_mutex_lock(&mutex_memoria_fisica);
-	char *contenido = leer_contenido(direccion_fisica, tamanio, pid);
+	char *contenido = leer_contenido(direccion_fisica, tamanio);
 	pthread_mutex_unlock(&mutex_memoria_fisica);
 
 	log_info(logger, "## PID: %d - Lectura - Dir. Física: %d - Tamaño: %d", pid, direccion_fisica, tamanio);
