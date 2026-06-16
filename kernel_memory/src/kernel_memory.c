@@ -316,7 +316,7 @@ void responder_lectura_memoria()
 	int tamanio = *(int *)list_get(paquete, 2);
 
 	pthread_mutex_lock(&mutex_memoria_fisica);
-	char *contenido = leer_contenido(direccion_fisica, tamanio);
+	char *contenido = leer_contenido(direccion_fisica, tamanio, pid);
 	pthread_mutex_unlock(&mutex_memoria_fisica);
 
 	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_LECTURA_MEMORIA);
@@ -329,7 +329,7 @@ void responder_lectura_memoria()
 	free(contenido);
 }
 
-char *leer_contenido(int direccion_fisica, int tamanio_leer)
+char *leer_contenido(int direccion_fisica, int tamanio_leer, int pid)
 {
 	char *buffer_final = malloc(tamanio_leer);
 	int bytes_restantes_leer = tamanio_leer;
@@ -380,6 +380,8 @@ char *leer_contenido(int direccion_fisica, int tamanio_leer)
 		dir_actual += bytes_leer;
 		offset_buffer_final += bytes_leer;
 	}
+	
+	log_info(logger, "## PID: %d - Lectura - Dir. Física: %d - Tamaño: %d", pid, direccion_fisica, tamanio_leer);
 
 	return buffer_final;
 }
@@ -414,7 +416,7 @@ void responder_escritura_memoria()
 	char *datos = (char *)list_get(paquete, 3);
 
 	pthread_mutex_lock(&mutex_memoria_fisica);
-	escribir_contenido(direccion_fisica, tamanio, datos);
+	escribir_contenido(direccion_fisica, tamanio, datos, pid);
 	pthread_mutex_unlock(&mutex_memoria_fisica);
 
 	t_paquete *nuevo_paquete = crear_paquete(CONFIRMACION_ESCRITURA);
@@ -425,7 +427,7 @@ void responder_escritura_memoria()
 	list_destroy_and_destroy_elements(paquete, free);
 }
 
-void escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos)
+void escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos, int pid)
 {
 	int bytes_restantes_escribir = tamanio_escribir;
 	int dir_actual = direccion_fisica;
@@ -466,6 +468,8 @@ void escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos)
 		dir_actual += bytes_escribir;
 		offset_buffer_origen += bytes_escribir;
 	}
+
+	log_info(logger, "## PID: %d - Escritura - Dir. Física: %d - Tamaño: %d", pid, direccion_fisica, tamanio_escribir);
 }
 
 void responder_mem_alloc()
@@ -1062,7 +1066,6 @@ void des_suspender_proceso()
 		list_clean(proceso->tabla_swap_segmentos);
 
 		proceso->esta_en_swap = false;
-		log_info(logger, "## PID: %d - Proceso Des-Suspendido", pid);
 
 		t_paquete *nuevo_paquete = crear_paquete(OK_DES_SUSPENCION);
 		agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
