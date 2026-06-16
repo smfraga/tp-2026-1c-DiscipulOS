@@ -18,10 +18,12 @@ int tamanio_bloque_swap;
 int cantidad_bloques_swap;
 bool *bitmap_swap;
 pthread_mutex_t mutex_bitmap_swap;
-sem_t sem_respuesta_swap;
+sem_t sem_escritura_swap;
+sem_t sem_lectura_swap;
 sem_t sem_escritura_ms;
 char *buffer_lectura_swap = NULL;
 t_compactacion_pendiente compactacion_pendiente = {.esta_pendiente = false};
+pthread_mutex_t mutex_lectura_swap;
 
 /*---------------------------------------------------MAIN-------------------------------------------------------------*/
 
@@ -32,7 +34,10 @@ int main(int argc, char *argv[])
 
 	pthread_mutex_init(&mutex_lista_procesos, NULL);
 	pthread_mutex_init(&mutex_memoria_fisica, NULL);
-	sem_init(&sem_respuesta_swap, 0, 0);
+	pthread_mutex_init(&mutex_lectura_swap, NULL);
+
+	sem_init(&sem_lectura_swap, 0, 0);
+	sem_init(&sem_escritura_swap, 0, 0);
 	sem_init(&sem_escritura_ms, 0, 0);
 
 	char *puerto;
@@ -66,7 +71,8 @@ int main(int argc, char *argv[])
 	pthread_mutex_destroy(&mutex_memoria_fisica);
 	pthread_mutex_destroy(&mutex_bitmap_swap);
 
-	sem_destroy(&sem_respuesta_swap);
+	sem_destroy(&sem_escritura_swap);
+	sem_destroy(&sem_lectura_swap);
 	sem_destroy(&sem_escritura_ms);
 
 	free(bitmap_swap);
@@ -506,7 +512,7 @@ void responder_mem_alloc()
 
 		log_info(logger, "## PID: %d - Segmento Creado %d - Tamaño: %d", pid, id, tamanio);
 	}
-	
+
 	list_destroy_and_destroy_elements(paquete, free);
 }
 
@@ -546,7 +552,7 @@ bool crear_segmento_nuevo(t_list *tabla_segmentos_proceso, int id, int tamanio)
 		t_paquete *paquete = crear_paquete(PETICION_COMPACTACION);
 		enviar_paquete(paquete, conexion_ks);
 		eliminar_paquete(paquete);
-		
+
 		return false;
 	}
 	eliminar_hueco(hueco_libre->base, tamanio);
@@ -940,7 +946,7 @@ void suspender_proceso()
 					eliminar_paquete(paq_swap);
 
 					// Esperar respuesta de SWAP
-					sem_wait(&sem_respuesta_swap);
+					sem_wait(&sem_escritura_swap);
 
 					free(datos_bloque);
 					offset_contenido += bytes_a_copiar;
@@ -1036,10 +1042,12 @@ void des_suspender_proceso()
 					bytes_a_escribir = seg->limite - offset_contenido;
 				}
 
-				sem_wait(&sem_respuesta_swap);
+				sem_wait(&sem_lectura_swap);
 				pthread_mutex_lock(&mutex_memoria_fisica);
 				escribir_contenido(seg->base + offset_contenido, bytes_a_escribir, buffer_lectura_swap);
 				pthread_mutex_unlock(&mutex_memoria_fisica);
+				pthread_mutex_lock(&mutex_lectura_swap);
+
 				free(buffer_lectura_swap);
 				buffer_lectura_swap = NULL;
 
@@ -1450,6 +1458,7 @@ void recibir_operaciones_ms(t_memory_stick *ms)
 			int tamanio_leido = *(int *)list_get(paq_resp, 1);
 
 			ms->buffer_lectura = realloc(ms->buffer_lectura, tamanio_leido);
+
 			memcpy(ms->buffer_lectura, contenido, tamanio_leido);
 			sem_post(&ms->sem_lectura);
 
@@ -1536,18 +1545,21 @@ void recibir_operaciones_swap()
 		{
 			t_list *paq_resp = recibir_paquete(conexion_swap);
 			list_destroy_and_destroy_elements(paq_resp, free);
-			sem_post(&sem_respuesta_swap);
+			sem_post(&sem_escritura_swap);
 			break;
 		}
 		case LECTURA_EXITOSA:
 		{
 			t_list *paq_resp = recibir_paquete(conexion_swap);
+
+			pthread_mutex_lock(&mutex_lectura_swap);
 			buffer_lectura_swap = (char *)list_get(paq_resp, 0);
+			sem_post(&sem_lectura_swap);
+
 			list_destroy(paq_resp);
-			sem_post(&sem_respuesta_swap);
 			break;
 		}
-		
+
 		default:
 			log_error(logger, "SWAP se ha desconectado");
 			close(conexion_swap);
@@ -1569,18 +1581,3 @@ El enunciado dice: "Tiempo en milisegundos que se debe esperar antes de contesta
 COMPACTION_DELAY: En tu función compactar(), ordenas los segmentos y reacomodas la memoria instantáneamente.
 Te falta simular el tiempo que tarda el hardware en mover esos bloques físicos antes de darla por finalizada.
 */
-
-
-/*
-TODO: Eliminar consulta espacio memoria. Cuando nos mandan
-para des suspender un proceso o para mem alloc hay que verificar 
-que haya espacio en memoria, si no hay se manda un aviso:
-
-OP_CODES MEM ALLOC:
-OK_MEM_ALLOC
-ERROR_MEM_ALLOC
-
-OP_CODES DES SUSPENCION:
-OK_DES_SUSPENCION
-ERROR_DES_SUSPENCION
-*/ 
