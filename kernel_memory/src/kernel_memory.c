@@ -397,12 +397,6 @@ t_memory_stick *obtener_memory_stick(int direccion_fisica)
 		}
 	}
 
-	if (ms_elegido == NULL)
-	{
-		log_error(logger, "Error: La dirección física %d está fuera del rango de la RAM", direccion_fisica);
-		return NULL;
-	}
-
 	return ms_elegido;
 }
 
@@ -664,9 +658,10 @@ void compactar()
 
 	int proxima_base_libre = 0;
 
+	pthread_mutex_lock(&mutex_memoria_fisica);
+
 	for (int i = 0; i < list_size(tabla_segmentos); i++)
 	{
-		pthread_mutex_lock(&mutex_memoria_fisica);
 		t_segmento *seg = list_get(tabla_segmentos, i);
 		int base_vieja = seg->base;
 		int limite_seg = seg->limite;
@@ -680,7 +675,6 @@ void compactar()
 			seg->base = proxima_base_libre;
 		}
 
-		pthread_mutex_unlock(&mutex_memoria_fisica);
 		proxima_base_libre += limite_seg;
 	}
 
@@ -697,6 +691,8 @@ void compactar()
 		nuevo_hueco->tamanio = tamanio_hueco_final;
 		list_add(lista_huecos, nuevo_hueco);
 	}
+
+	pthread_mutex_unlock(&mutex_memoria_fisica);
 
 	log_debug(logger, "## Compactación: Finalizada. Espacio libre contiguo: %d", tamanio_hueco_final);
 }
@@ -728,13 +724,9 @@ t_hueco *implementar_algoritmo_seleccion_hueco(int tamanio)
 	{
 		hueco_elegido = best_fit(tamanio);
 	}
-	else if (strcmp(allocation_strategy, "WORST") == 0)
-	{
-		hueco_elegido = worst_fit(tamanio);
-	}
 	else
 	{
-		log_error(logger, "Estrategia de asignación desconocida: %s", allocation_strategy);
+		hueco_elegido = worst_fit(tamanio);
 	}
 
 	return hueco_elegido;
@@ -920,12 +912,6 @@ void suspender_proceso()
 						}
 					}
 
-					if (bloque_asignado == -1)
-					{
-						log_error(logger, "No hay bloques libres en SWAP.");
-						break;
-					}
-
 					int *p_bloque = malloc(sizeof(int));
 					*p_bloque = bloque_asignado;
 					list_add(swap_seg->bloques, p_bloque);
@@ -1013,11 +999,6 @@ void des_suspender_proceso()
 			t_segmento *seg = buscar_segmento(proceso->contexto.segmentos, swap_seg->id_segmento);
 
 			t_hueco *hueco = obtener_hueco_libre(seg->limite);
-			if (hueco == NULL)
-			{
-				log_error(logger, "No se encontró un hueco para des-suspender el segmento %d", seg->id);
-				return;
-			}
 
 			seg->base = hueco->base;
 			eliminar_hueco(hueco->base, seg->limite);
@@ -1030,6 +1011,8 @@ void des_suspender_proceso()
 			for (int b = 0; b < list_size(swap_seg->bloques); b++)
 			{
 				int bloque = *(int *)list_get(swap_seg->bloques, b);
+
+				pthread_mutex_lock(&mutex_lectura_swap);
 
 				t_paquete *paq_swap = crear_paquete(LEER_BLOQUE);
 				agregar_a_paquete(paq_swap, &bloque, sizeof(int));
@@ -1046,7 +1029,8 @@ void des_suspender_proceso()
 				pthread_mutex_lock(&mutex_memoria_fisica);
 				escribir_contenido(seg->base + offset_contenido, bytes_a_escribir, buffer_lectura_swap);
 				pthread_mutex_unlock(&mutex_memoria_fisica);
-				pthread_mutex_lock(&mutex_lectura_swap);
+
+				pthread_mutex_unlock(&mutex_lectura_swap);
 
 				free(buffer_lectura_swap);
 				buffer_lectura_swap = NULL;
@@ -1551,9 +1535,8 @@ void recibir_operaciones_swap()
 		case LECTURA_EXITOSA:
 		{
 			t_list *paq_resp = recibir_paquete(conexion_swap);
-
-			pthread_mutex_lock(&mutex_lectura_swap);
 			buffer_lectura_swap = (char *)list_get(paq_resp, 0);
+
 			sem_post(&sem_lectura_swap);
 
 			list_destroy(paq_resp);
