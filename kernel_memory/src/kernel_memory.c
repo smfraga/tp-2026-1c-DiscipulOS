@@ -319,6 +319,8 @@ void responder_lectura_memoria()
 	char *contenido = leer_contenido(direccion_fisica, tamanio, pid);
 	pthread_mutex_unlock(&mutex_memoria_fisica);
 
+	log_info(logger, "## PID: %d - Lectura - Dir. Física: %d - Tamaño: %d", pid, direccion_fisica, tamanio);
+
 	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_LECTURA_MEMORIA);
 	agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
 	agregar_a_paquete(nuevo_paquete, contenido, tamanio);
@@ -329,7 +331,7 @@ void responder_lectura_memoria()
 	free(contenido);
 }
 
-char *leer_contenido(int direccion_fisica, int tamanio_leer, int pid)
+char *leer_contenido(int direccion_fisica, int tamanio_leer)
 {
 	char *buffer_final = malloc(tamanio_leer);
 	int bytes_restantes_leer = tamanio_leer;
@@ -381,8 +383,6 @@ char *leer_contenido(int direccion_fisica, int tamanio_leer, int pid)
 		offset_buffer_final += bytes_leer;
 	}
 	
-	log_info(logger, "## PID: %d - Lectura - Dir. Física: %d - Tamaño: %d", pid, direccion_fisica, tamanio_leer);
-
 	return buffer_final;
 }
 
@@ -416,8 +416,10 @@ void responder_escritura_memoria()
 	char *datos = (char *)list_get(paquete, 3);
 
 	pthread_mutex_lock(&mutex_memoria_fisica);
-	escribir_contenido(direccion_fisica, tamanio, datos, pid);
+	escribir_contenido(direccion_fisica, tamanio, datos);
 	pthread_mutex_unlock(&mutex_memoria_fisica);
+
+	log_info(logger, "## PID: %d - Escritura - Dir. Física: %d - Tamaño: %d", pid, direccion_fisica, tamanio);
 
 	t_paquete *nuevo_paquete = crear_paquete(CONFIRMACION_ESCRITURA);
 	agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
@@ -427,7 +429,7 @@ void responder_escritura_memoria()
 	list_destroy_and_destroy_elements(paquete, free);
 }
 
-void escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos, int pid)
+void escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos)
 {
 	int bytes_restantes_escribir = tamanio_escribir;
 	int dir_actual = direccion_fisica;
@@ -468,8 +470,6 @@ void escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos,
 		dir_actual += bytes_escribir;
 		offset_buffer_origen += bytes_escribir;
 	}
-
-	log_info(logger, "## PID: %d - Escritura - Dir. Física: %d - Tamaño: %d", pid, direccion_fisica, tamanio_escribir);
 }
 
 void responder_mem_alloc()
