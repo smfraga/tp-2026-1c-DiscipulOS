@@ -654,7 +654,7 @@ bool hay_hueco_suficiente(int tamanio)
 void compactar()
 {
 	// Compaction delay
-	usleep(delay_comp * 1000);
+	usleep(compaction_delay * 1000);
 
 	log_debug(logger, "## Compactación: Se ha iniciado el proceso");
 
@@ -989,7 +989,7 @@ void des_suspender_proceso()
 		agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
 		enviar_paquete(nuevo_paquete, conexion_ks);
 
-		log_error(logger, "El proceso %d no tiene espacio para el segmento %d", pid, id);
+		log_error(logger, "No hay espacion para des-suspender el proceso %d", pid);
 
 		eliminar_paquete(nuevo_paquete);
 		list_destroy_and_destroy_elements(paquete, free);
