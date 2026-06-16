@@ -503,15 +503,10 @@ void responder_mem_alloc()
 			alloc_pendiente.id = id;
 			alloc_pendiente.tamanio = tamanio;
 			alloc_pendiente.esta_pendiente = true;
-
-			// Solicitamos la compactación al KS
-			t_paquete *paquete_comp = crear_paquete(PETICION_COMPACTACION);
-			enviar_paquete(paquete_comp, conexion_ks);
-			eliminar_paquete(paquete_comp);
 		}
 		else
 		{
-			t_paquete *paquete_nuevo = crear_paquete(OK_ESPACIO_MEMORIA);
+			t_paquete *paquete_nuevo = crear_paquete(OK_MEM_ALLOC);
 			agregar_a_paquete(paquete_nuevo, &pid, sizeof(int));
 			enviar_paquete(paquete_nuevo, conexion_ks);
 			eliminar_paquete(paquete_nuevo);
@@ -526,15 +521,10 @@ void responder_mem_alloc()
 			alloc_pendiente.id = id;
 			alloc_pendiente.tamanio = tamanio;
 			alloc_pendiente.esta_pendiente = true;
-
-			// Solicitamos la compactación al KS
-			t_paquete *paquete_comp = crear_paquete(PETICION_COMPACTACION);
-			enviar_paquete(paquete_comp, conexion_ks);
-			eliminar_paquete(paquete_comp);
 		}
 		else
 		{
-			t_paquete *paquete_nuevo = crear_paquete(OK_ESPACIO_MEMORIA);
+			t_paquete *paquete_nuevo = crear_paquete(OK_MEM_ALLOC);
 			agregar_a_paquete(paquete_nuevo, &pid, sizeof(int));
 			enviar_paquete(paquete_nuevo, conexion_ks);
 			eliminar_paquete(paquete_nuevo);
@@ -1632,6 +1622,7 @@ void recibir_operaciones_swap()
 			sem_post(&sem_respuesta_swap);
 			break;
 		}
+		
 		default:
 			log_error(logger, "SWAP se ha desconectado");
 			close(conexion_swap);
@@ -1653,3 +1644,18 @@ El enunciado dice: "Tiempo en milisegundos que se debe esperar antes de contesta
 COMPACTION_DELAY: En tu función compactar(), ordenas los segmentos y reacomodas la memoria instantáneamente.
 Te falta simular el tiempo que tarda el hardware en mover esos bloques físicos antes de darla por finalizada.
 */
+
+
+/*
+TODO: Eliminar consulta espacio memoria. Cuando nos mandan
+para des suspender un proceso o para mem alloc hay que verificar 
+que haya espacio en memoria, si no hay se manda un aviso:
+
+OP_CODES MEM ALLOC:
+OK_MEM_ALLOC
+ERROR_MEM_ALLOC
+
+OP_CODES DES SUSPENCION:
+OK_DES_SUSPENCION
+ERROR_DES_SUSPENCION
+*/ 
