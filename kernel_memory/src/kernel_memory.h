@@ -83,7 +83,6 @@ void des_suspender_proceso();
 void finalizar_proceso();
 void liberar_segmento(t_segmento *seg_a_eliminar);
 void liberar_instrucciones(t_proceso *proceso);
-void liberar_proceso(t_proceso *proceso);
 void destruir_proceso_total(t_proceso *proceso);
 
 /*---------------------------------------------------CPU-------------------------------------------------------------*/

@@ -475,8 +475,7 @@ void responder_mem_alloc()
 	int id = *(int *)list_get(paquete, 1);
 	int tamanio = *(int *)list_get(paquete, 2);
 
-	int memoria_proceso = obtener_memoria_proceso(pid);
-	if (!hay_espacio(memoria_proceso))
+	if (!hay_espacio(tamanio))
 	{
 		t_paquete *nuevo_paquete = crear_paquete(ERROR_MEM_ALLOC);
 		agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
@@ -1127,45 +1126,6 @@ void liberar_instrucciones(t_proceso *proceso)
 	{
 		list_destroy_and_destroy_elements(proceso->instrucciones, free);
 	}
-}
-
-void liberar_proceso(t_proceso *proceso)
-{
-	// Si el proceso esta en swap, liberamos los bloques de swap
-	if (proceso->esta_en_swap)
-	{
-		for (int i = 0; i < list_size(proceso->tabla_swap_segmentos); i++)
-		{
-			t_swap_segmento *swap_seg = list_get(proceso->tabla_swap_segmentos, i);
-
-			// Limpiamos el bitmap de SWAP liberando los bloques que usaba el proceso
-			pthread_mutex_lock(&mutex_bitmap_swap);
-			for (int j = 0; j < list_size(swap_seg->bloques); j++)
-			{
-				int bloque = *(int *)list_get(swap_seg->bloques, j);
-				bitmap_swap[bloque] = false;
-			}
-			pthread_mutex_unlock(&mutex_bitmap_swap);
-
-			list_destroy_and_destroy_elements(swap_seg->bloques, free);
-			free(swap_seg);
-		}
-		list_destroy(proceso->tabla_swap_segmentos);
-	}
-
-	pthread_mutex_lock(&mutex_lista_procesos);
-	for (int i = 0; i < list_size(lista_procesos); i++)
-	{
-		t_proceso *p = list_get(lista_procesos, i);
-		if (p->pid == proceso->pid)
-		{
-			list_remove(lista_procesos, i);
-			break;
-		}
-	}
-	pthread_mutex_unlock(&mutex_lista_procesos);
-
-	free(proceso);
 }
 
 void destruir_proceso_total(t_proceso *proceso)
