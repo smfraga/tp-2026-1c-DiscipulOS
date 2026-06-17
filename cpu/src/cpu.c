@@ -89,7 +89,7 @@ void recibir_tamanio_maximo_segmento()
 
 void destruir_segmento(void *elemento)
 {
-	t_segmento *seg = (t_segmento *)elemento;
+	t_segmento_cpu *seg = (t_segmento_cpu *)elemento;
 	free(seg);
 }
 
@@ -380,7 +380,7 @@ int obtener_socket_memory_stick(t_memory_stick *memory_stick)
 	return nuevo_socket;
 }
 
-uint32_t obtener_tamanio_registro(char *nombre_registro)
+int obtener_tamanio_registro(char *nombre_registro)
 {
 	if (strcmp(nombre_registro, "AX") == 0 || strcmp(nombre_registro, "BX") == 0 ||
 		strcmp(nombre_registro, "CX") == 0 || strcmp(nombre_registro, "DX") == 0)
@@ -388,11 +388,11 @@ uint32_t obtener_tamanio_registro(char *nombre_registro)
 	return 4; // EAX, EBX, ECX, EDX, SI, DI, PC
 }
 
-void *pedir_lectura_memory_stick(int socket_ms, uint32_t direccion_fisica, uint32_t tamanio)
+void *pedir_lectura_memory_stick(int socket_ms, int direccion_fisica, int tamanio)
 {
 	t_paquete *paquete = crear_paquete(SOLICITUD_LECTURA_MEMORIA);
-	agregar_a_paquete(paquete, &direccion_fisica, sizeof(uint32_t));
-	agregar_a_paquete(paquete, &tamanio, sizeof(uint32_t));
+	agregar_a_paquete(paquete, &direccion_fisica, sizeof(int));
+	agregar_a_paquete(paquete, &tamanio, sizeof(int));
 	enviar_paquete(paquete, socket_ms);
 	eliminar_paquete(paquete);
 
@@ -400,9 +400,10 @@ void *pedir_lectura_memory_stick(int socket_ms, uint32_t direccion_fisica, uint3
 	if (cod_op == CONFIRMACION_LECTURA)
 	{
 		t_list *paquete_recibido = recibir_paquete(socket_ms);
-		char *contenido = malloc(tamanio);
-		memcpy(contenido, list_get(paquete_recibido, 0), tamanio);
-		log_debug(logger, "Lectura de Memory Stick exitosa. Dirección física: %u, Tamaño: %u", direccion_fisica, tamanio);
+		int tamanio_recibido = *(int *)list_get(paquete_recibido, 0);
+		char *contenido = malloc(tamanio_recibido);
+		memcpy(contenido, list_get(paquete_recibido, 1), tamanio_recibido);
+		log_debug(logger, "Lectura de Memory Stick exitosa. Dirección física: %d, Tamaño: %d", direccion_fisica, tamanio_recibido);
 		list_destroy_and_destroy_elements(paquete_recibido, free);
 		return contenido;
 	}
@@ -413,11 +414,11 @@ void *pedir_lectura_memory_stick(int socket_ms, uint32_t direccion_fisica, uint3
 	}
 }
 
-bool pedir_escritura_memory_stick(int socket_ms, uint32_t direccion_fisica, uint32_t tamanio, void *contenido)
+bool pedir_escritura_memory_stick(int socket_ms, int direccion_fisica, int tamanio, void *contenido)
 {
 	t_paquete *paquete = crear_paquete(SOLICITUD_ESCRITURA_MEMORIA);
-	agregar_a_paquete(paquete, &direccion_fisica, sizeof(uint32_t));
-	agregar_a_paquete(paquete, &tamanio, sizeof(uint32_t));
+	agregar_a_paquete(paquete, &direccion_fisica, sizeof(int));
+	agregar_a_paquete(paquete, &tamanio, sizeof(int));
 	agregar_a_paquete(paquete, contenido, tamanio);
 	enviar_paquete(paquete, socket_ms);
 	eliminar_paquete(paquete);
@@ -425,7 +426,7 @@ bool pedir_escritura_memory_stick(int socket_ms, uint32_t direccion_fisica, uint
 	int cod_op = recibir_operacion(socket_ms);
 	if (cod_op == CONFIRMACION_ESCRITURA)
 	{
-		log_debug(logger, "Escritura en Memory Stick exitosa. Dirección física: %u, Tamaño: %u", direccion_fisica, tamanio);
+		log_debug(logger, "Escritura en Memory Stick exitosa. Dirección física: %d, Tamaño: %d", direccion_fisica, tamanio);
 		return true;
 	}
 	else
@@ -435,12 +436,12 @@ bool pedir_escritura_memory_stick(int socket_ms, uint32_t direccion_fisica, uint
 	}
 }
 
-t_segmento *buscar_segmento(uint32_t num_segmento)
+t_segmento_cpu *buscar_segmento(int num_segmento)
 {
 	pthread_mutex_lock(&mutex_tabla_segmentos);
 	for (int i = 0; i < list_size(tabla_segmentos_actual); i++)
 	{
-		t_segmento *segmento = list_get(tabla_segmentos_actual, i);
+		t_segmento_cpu *segmento = list_get(tabla_segmentos_actual, i);
 		if (segmento->id == num_segmento)
 		{
 			pthread_mutex_unlock(&mutex_tabla_segmentos);
@@ -451,7 +452,7 @@ t_segmento *buscar_segmento(uint32_t num_segmento)
 	return NULL;
 }
 
-t_memory_stick *buscar_memory_stick(uint32_t direccion_fisica_global)
+t_memory_stick *buscar_memory_stick(int direccion_fisica_global)
 {
 	for (int i = 0; i < list_size(tabla_memory_sticks); i++)
 	{
@@ -465,12 +466,12 @@ t_memory_stick *buscar_memory_stick(uint32_t direccion_fisica_global)
 	return NULL;
 }
 
-bool mmu_leer_memoria(uint32_t direccion_logica, uint32_t tamanio_a_leer, void *contenido_destino)
+bool mmu_leer_memoria(int direccion_logica, int tamanio_a_leer, void *contenido_destino)
 {
-	uint32_t num_segmento = direccion_logica / tamanio_maximo_segmento;
-	uint32_t desplazamiento_segmento = direccion_logica % tamanio_maximo_segmento;
+	int num_segmento = direccion_logica / (int)tamanio_maximo_segmento;
+	int desplazamiento_segmento = direccion_logica % (int)tamanio_maximo_segmento;
 
-	t_segmento *segmento = buscar_segmento(num_segmento);
+	t_segmento_cpu *segmento = buscar_segmento(num_segmento);
 
 	if (segmento == NULL)
 	{
@@ -486,9 +487,9 @@ bool mmu_leer_memoria(uint32_t direccion_logica, uint32_t tamanio_a_leer, void *
 		return false;
 	}
 
-	uint32_t direccion_fisica_global = segmento->base_fisica + desplazamiento_segmento;
-	uint32_t bytes_restantes = tamanio_a_leer;
-	uint32_t bytes_procesados = 0;
+	int direccion_fisica_global = segmento->base_fisica + desplazamiento_segmento;
+	int bytes_restantes = tamanio_a_leer;
+	int bytes_procesados = 0;
 
 	while (bytes_restantes > 0)
 	{
@@ -500,11 +501,9 @@ bool mmu_leer_memoria(uint32_t direccion_logica, uint32_t tamanio_a_leer, void *
 			return false;
 		}
 
-		uint32_t direccion_fisica_local = direccion_fisica_global - memory_stick->base_fisica_global;
+		int bytes_disponibles_en_ms = (memory_stick->tamanio + memory_stick->base_fisica_global) - direccion_fisica_global;
 
-		uint32_t bytes_disponibles_en_ms = memory_stick->tamanio - direccion_fisica_local;
-
-		uint32_t bytes_a_leer;
+		int bytes_a_leer;
 		if (bytes_restantes < bytes_disponibles_en_ms)
 		{
 			bytes_a_leer = bytes_restantes;
@@ -518,14 +517,14 @@ bool mmu_leer_memoria(uint32_t direccion_logica, uint32_t tamanio_a_leer, void *
 		if (socket_ms == -1)
 			return false;
 
-		void *contenido_leido = pedir_lectura_memory_stick(socket_ms, direccion_fisica_local, bytes_a_leer);
+		void *contenido_leido = pedir_lectura_memory_stick(socket_ms, direccion_fisica_global, bytes_a_leer);
 
 		if (contenido_leido == NULL)
 			return false;
 
 		memcpy((uint8_t *)contenido_destino + bytes_procesados, contenido_leido, bytes_a_leer);
 
-		log_info(logger, "PID: %d - Acción: LEER - Dirección Física: %u - Valor: %u",
+		log_info(logger, "PID: %d - Acción: LEER - Dirección Física: %d - Valor: %d",
 				 pid_en_ejecucion, direccion_fisica_global, bytes_a_leer);
 
 		free(contenido_leido);
@@ -538,30 +537,30 @@ bool mmu_leer_memoria(uint32_t direccion_logica, uint32_t tamanio_a_leer, void *
 	return true;
 }
 
-bool mmu_escribir_memoria(uint32_t direccion_logica, uint32_t tamanio_a_escribir, void *contenido_a_escribir)
+bool mmu_escribir_memoria(int direccion_logica, int tamanio_a_escribir, void *contenido_a_escribir)
 {
-	uint32_t num_segmento = direccion_logica / tamanio_maximo_segmento;
-	uint32_t desplazamiento_segmento = direccion_logica % tamanio_maximo_segmento;
+	int num_segmento = direccion_logica / (int)tamanio_maximo_segmento;
+	int desplazamiento_segmento = direccion_logica % (int)tamanio_maximo_segmento;
 
-	t_segmento *segmento = buscar_segmento(num_segmento);
+	t_segmento_cpu *segmento = buscar_segmento(num_segmento);
 
 	if (segmento == NULL)
 	{
-		log_error(logger, "Segmento %u no encontrado para la dirección lógica %u", num_segmento, direccion_logica);
+		log_error(logger, "Segmento %d no encontrado para la dirección lógica %d", num_segmento, direccion_logica);
 		return false;
 	}
 
 	if ((desplazamiento_segmento + tamanio_a_escribir) > segmento->tamanio)
 	{
-		log_error(logger, "SEG_FAULT en escritura. Dirección Lógica: %u", direccion_logica);
+		log_error(logger, "SEG_FAULT en escritura. Dirección Lógica: %d", direccion_logica);
 		enviar_contexto_ejecucion(pid_en_ejecucion);
 		devolver_pid(pid_en_ejecucion, SEG_FAULT);
 		return false;
 	}
 
-	uint32_t direccion_fisica_global = segmento->base_fisica + desplazamiento_segmento;
-	uint32_t bytes_restantes = tamanio_a_escribir;
-	uint32_t bytes_procesados = 0;
+	int direccion_fisica_global = segmento->base_fisica + desplazamiento_segmento;
+	int bytes_restantes = tamanio_a_escribir;
+	int bytes_procesados = 0;
 
 	while (bytes_restantes > 0)
 	{
@@ -569,14 +568,13 @@ bool mmu_escribir_memoria(uint32_t direccion_logica, uint32_t tamanio_a_escribir
 
 		if (memory_stick == NULL)
 		{
-			log_error(logger, "Dirección Física %u fuera de rango de Memory Sticks", direccion_fisica_global);
+			log_error(logger, "Dirección Física %d fuera de rango de Memory Sticks", direccion_fisica_global);
 			return false;
 		}
 
-		uint32_t direccion_fisica_local = direccion_fisica_global - memory_stick->base_fisica_global;
-		uint32_t bytes_disponibles_en_ms = memory_stick->tamanio - direccion_fisica_local;
+		int bytes_disponibles_en_ms = (memory_stick->tamanio + memory_stick->base_fisica_global) - direccion_fisica_global;
 
-		uint32_t bytes_a_escribir;
+		int bytes_a_escribir;
 		if (bytes_restantes < bytes_disponibles_en_ms)
 		{
 			bytes_a_escribir = bytes_restantes;
@@ -592,12 +590,12 @@ bool mmu_escribir_memoria(uint32_t direccion_logica, uint32_t tamanio_a_escribir
 
 		void *fragmento_a_escribir = (uint8_t *)contenido_a_escribir + bytes_procesados;
 
-		bool escritura_exitosa = pedir_escritura_memory_stick(socket_ms, direccion_fisica_local, bytes_a_escribir, fragmento_a_escribir);
+		bool escritura_exitosa = pedir_escritura_memory_stick(socket_ms, direccion_fisica_global, bytes_a_escribir, fragmento_a_escribir);
 
 		if (!escritura_exitosa)
 			return false;
 
-		log_info(logger, "PID: %d - Acción: ESCRIBIR - Dirección Física: %u Valor: %u",
+		log_info(logger, "PID: %d - Acción: ESCRIBIR - Dirección Física: %d Valor: %d",
 				 pid_en_ejecucion, direccion_fisica_global, bytes_a_escribir);
 
 		bytes_restantes -= bytes_a_escribir;
@@ -610,8 +608,8 @@ bool mmu_escribir_memoria(uint32_t direccion_logica, uint32_t tamanio_a_escribir
 
 bool ejecutar_instruccion_mov_in(char *registro_datos)
 {
-	uint32_t direccion_logica = leer_registro("SI");
-	uint32_t tamanio = obtener_tamanio_registro(registro_datos);
+	int direccion_logica = (int)leer_registro("SI");
+	int tamanio = obtener_tamanio_registro(registro_datos);
 	uint32_t contenido_leido = 0;
 
 	if (mmu_leer_memoria(direccion_logica, tamanio, &contenido_leido))
@@ -625,8 +623,8 @@ bool ejecutar_instruccion_mov_in(char *registro_datos)
 
 bool ejecutar_instruccion_mov_out(char *registro_datos)
 {
-	uint32_t direccion_logica = leer_registro("DI");
-	uint32_t tamanio = obtener_tamanio_registro(registro_datos);
+	int direccion_logica = (int)leer_registro("DI");
+	int tamanio = obtener_tamanio_registro(registro_datos);
 	uint32_t contenido_a_escribir = leer_registro(registro_datos);
 
 	if (mmu_escribir_memoria(direccion_logica, tamanio, &contenido_a_escribir))
@@ -639,9 +637,9 @@ bool ejecutar_instruccion_mov_out(char *registro_datos)
 
 bool ejecutar_instruccion_copy_mem(char *registro_tamanio)
 {
-	uint32_t direccion_logica_origen = leer_registro("SI");
-	uint32_t direccion_logica_destino = leer_registro("DI");
-	uint32_t tamanio_a_copiar = leer_registro(registro_tamanio);
+	int direccion_logica_origen = (int)leer_registro("SI");
+	int direccion_logica_destino = (int)leer_registro("DI");
+	int tamanio_a_copiar = (int)leer_registro(registro_tamanio);
 
 	void *contenido_a_copiar = malloc(tamanio_a_copiar);
 
@@ -711,10 +709,10 @@ void enviar_syscall(int pid, cod_instruccion syscall, char **instruccion_parsead
 	case STDOUT:
 	case STDIN:
 	{
-		uint32_t direccion_logica = leer_registro(instruccion_parseada[1]);
-		uint32_t tamanio_io = leer_registro(instruccion_parseada[2]);
-		agregar_a_paquete(paquete, &direccion_logica, sizeof(uint32_t));
-		agregar_a_paquete(paquete, &tamanio_io, sizeof(uint32_t));
+		int direccion_logica = (int)leer_registro(instruccion_parseada[1]);
+		int tamanio_io = (int)leer_registro(instruccion_parseada[2]);
+		agregar_a_paquete(paquete, &direccion_logica, sizeof(int));
+		agregar_a_paquete(paquete, &tamanio_io, sizeof(int));
 		break;
 	}
 	case INIT_PROC:

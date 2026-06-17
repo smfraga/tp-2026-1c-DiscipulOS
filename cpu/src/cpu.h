@@ -13,23 +13,23 @@ int conexion_interrupciones;
 t_config *config_cpu;
 int id_cpu;
 
+uint32_t tamanio_maximo_segmento = 0;
 typedef struct
 {
     int id;
-    uint32_t tamanio;
-    uint32_t base_fisica;       
-} t_segmento;
+    int tamanio;
+    int base_fisica;       
+} t_segmento_cpu;
 
 typedef struct {
     int id;
-    uint32_t base_fisica_global;
-    uint32_t tamanio;
+    int base_fisica_global;
+    int tamanio;
     char* ip;
     char* puerto;
     int socket;
 } t_memory_stick;
 
-uint32_t tamanio_maximo_segmento = 0;
 t_list* tabla_memory_sticks;
 pthread_mutex_t mutex_conexiones_ms;
 
@@ -54,13 +54,13 @@ void ejecutar_instruccion_sum(char* registro_destino, char* registro_origen);
 void ejecutar_instruccion_sub(char* registro_destino, char* registro_origen);
 bool ejecutar_instruccion_jnz(char* registro, char* instruccion);
 int obtener_socket_memory_stick(t_memory_stick *memory_stick);
-uint32_t obtener_tamanio_registro(char* nombre_registro);
-void *pedir_lectura_memory_stick(int socket_ms, uint32_t direccion_logica, uint32_t tamanio);
-bool pedir_escritura_memory_stick(int socket_ms, uint32_t direccion_logica, uint32_t tamanio, void* contenido);
-t_segmento* buscar_segmento(uint32_t num_segmento);
-t_memory_stick *buscar_memory_stick(uint32_t direccion_fisica_global);
-bool mmu_leer_memoria(uint32_t direccion_logica, uint32_t tamanio_a_leer, void* contenido_destino); 
-bool mmu_escribir_memoria(uint32_t direccion_logica, uint32_t tamanio_a_escribir, void* contenido_a_escribir);
+int obtener_tamanio_registro(char* nombre_registro);
+void *pedir_lectura_memory_stick(int socket_ms, int direccion_logica, int tamanio);
+bool pedir_escritura_memory_stick(int socket_ms, int direccion_logica, int tamanio, void* contenido);
+t_segmento_cpu* buscar_segmento(int num_segmento);
+t_memory_stick *buscar_memory_stick(int direccion_fisica_global);
+bool mmu_leer_memoria(int direccion_logica, int tamanio_a_leer, void* contenido_destino); 
+bool mmu_escribir_memoria(int direccion_logica, int tamanio_a_escribir, void* contenido_a_escribir);
 bool ejecutar_instruccion_mov_in(char* registro_datos);
 bool ejecutar_instruccion_mov_out(char* registro_datos);
 bool ejecutar_instruccion_copy_mem(char* registro_tamanio);

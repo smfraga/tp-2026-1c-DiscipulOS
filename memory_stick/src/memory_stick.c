@@ -60,13 +60,13 @@ bool direccion_es_valida(uint32_t desplazamiento, uint32_t tamanio)
 void procesar_lectura(int conexion) 
 {
 	t_list* paquete_lectura = recibir_paquete(conexion);
-    uint32_t desplazamiento = *(uint32_t*)list_get(paquete_lectura, 0);
-	uint32_t tamanio_a_leer = *(uint32_t*)list_get(paquete_lectura, 1);
+    int desplazamiento = *(int*)list_get(paquete_lectura, 0);
+	int tamanio_a_leer = *(int*)list_get(paquete_lectura, 1);
 
-	log_debug(logger, "Petición de lectura: %u bytes desde la dirección física %u", tamanio_a_leer, desplazamiento);
+	log_debug(logger, "Petición de lectura: %d bytes desde la dirección física %d", tamanio_a_leer, desplazamiento);
 
 	if (!direccion_es_valida(desplazamiento, tamanio_a_leer)) {
-        log_error(logger, "Intento de lectura fuera de límites. Desplazamiento: %u, Tamanio: %u", desplazamiento, tamanio_a_leer);
+        log_error(logger, "Intento de lectura fuera de límites. Desplazamiento: %d, Tamanio: %d", desplazamiento, tamanio_a_leer);
         list_destroy_and_destroy_elements(paquete_lectura, free);
         return;
     }
@@ -76,14 +76,13 @@ void procesar_lectura(int conexion)
     void *contenido_leido = malloc(tamanio_a_leer);
 
 	pthread_mutex_lock(&mutex_memoria);
-	memcpy(contenido_leido, (char*)espacio_memoria_real + desplazamiento, tamanio_a_leer);
+	memcpy(contenido_leido, (char*)espacio_memoria_real + desplazamiento, (size_t)tamanio_a_leer);
     pthread_mutex_unlock(&mutex_memoria);
-	log_info(logger, "## Lectura de %u bytes", tamanio_a_leer);
+	log_info(logger, "## Lectura de %d bytes", tamanio_a_leer);
 
     t_paquete* respuesta = crear_paquete(CONFIRMACION_LECTURA);
     agregar_a_paquete(respuesta, contenido_leido, tamanio_a_leer);
-	// TODO: Deberias mandarme el tamanio a leer como un int.
-	agregar_a_paquete(respuesta, &tamanio_a_leer, sizeof(uint32_t));
+	agregar_a_paquete(respuesta, &tamanio_a_leer, sizeof(int));
     enviar_paquete(respuesta, conexion);
     eliminar_paquete(respuesta);
 
@@ -94,14 +93,14 @@ void procesar_lectura(int conexion)
 void procesar_escritura(int conexion)
 {
 	t_list* paquete_escritura = recibir_paquete(conexion);
-    uint32_t desplazamiento = *(uint32_t*)list_get(paquete_escritura, 0);
-    uint32_t tamanio_a_escribir = *(uint32_t*)list_get(paquete_escritura, 1);
+    int desplazamiento = *(int*)list_get(paquete_escritura, 0);
+    int tamanio_a_escribir = *(int*)list_get(paquete_escritura, 1);
 	void *contenido_a_escribir = list_get(paquete_escritura, 2);
 
-	log_debug(logger, "Petición de escritura: %u bytes en la dirección física %u", tamanio_a_escribir, desplazamiento);
+	log_debug(logger, "Petición de escritura: %d bytes en la dirección física %d", tamanio_a_escribir, desplazamiento);
 
     if (!direccion_es_valida(desplazamiento, tamanio_a_escribir)) {
-        log_error(logger, "Intento de escritura fuera de límites. Desplazamiento: %u, Tamanio: %u", desplazamiento, tamanio_a_escribir);
+        log_error(logger, "Intento de escritura fuera de límites. Desplazamiento: %d, Tamanio: %d", desplazamiento, tamanio_a_escribir);
         list_destroy_and_destroy_elements(paquete_escritura, free);
         return;
     }
@@ -109,9 +108,9 @@ void procesar_escritura(int conexion)
 	usleep(memory_delay * 1000);
             
 	pthread_mutex_lock(&mutex_memoria);
-    memcpy((char*)espacio_memoria_real + desplazamiento, contenido_a_escribir, tamanio_a_escribir);
+    memcpy((char*)espacio_memoria_real + desplazamiento, contenido_a_escribir, (size_t)tamanio_a_escribir);
     pthread_mutex_unlock(&mutex_memoria);
-	log_info(logger, "## Escritura de %u bytes", tamanio_a_escribir);
+	log_info(logger, "## Escritura de %d bytes", tamanio_a_escribir);
 
     t_paquete* respuesta = crear_paquete(CONFIRMACION_ESCRITURA);
     enviar_paquete(respuesta, conexion);
