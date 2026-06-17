@@ -206,10 +206,10 @@ void *planificador_corto_plazo(void *arg)
 		log_info(logger, "## (%d) Pasa del estado READY al estado EXEC", proceso_a_ejecutar->pid);
 
 		// ENVÍO EL PROCESO A LA CPU
-
+		int chequea_interrupcion = 0;
 		t_paquete *paquete_cpu = crear_paquete(EJECUTAR_PROCESO);
 		agregar_a_paquete(paquete_cpu, &(proceso_a_ejecutar->pid), sizeof(int));
-		agregar_a_paquete(paquete_cpu, false, sizeof(bool));
+		agregar_a_paquete(paquete_cpu, &chequea_interrupcion, sizeof(int));
 
 		enviar_paquete(paquete_cpu, socket_cpu);
 		eliminar_paquete(paquete_cpu);
@@ -479,6 +479,13 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		log_info(logger, "## (%d) finalizó su ejecución con motivo de SUCCESS", proceso_terminado->pid);
 
 		// Faltaría avisarle al Kernel Memory que libere la memoria, etc.
+		// 6. ¡Súper Importante! Hay que avisarle a Memoria que destruya las estructuras de este PID [cite: 232]
+		t_paquete *paquete_fin = crear_paquete(FINALIZAR_PROCESO); // O el opcode que uses para esto
+		agregar_a_paquete(paquete_fin, &pid, sizeof(int));
+
+		enviar_paquete(paquete_fin, conexion_kernel_memory);
+
+		eliminar_paquete(paquete_fin);
 		break;
 	}
 	case SLEEP:
@@ -1112,10 +1119,11 @@ void *escuchar_kernel_memory(void *arg)
 			{
 				log_info(logger, "Syscall de memoria (Alloc/Free) finalizada para PID %d. Reanudando ejecución...", pid_aprobado);
 				t_paquete *paquete_ejecutar = crear_paquete(EJECUTAR_PROCESO);
+				int chequea_interrupcion = 1;
 
 				// La CPU espera recibir el PID a ejecutar
 				agregar_a_paquete(paquete_ejecutar, &pid_aprobado, sizeof(int));
-				agregar_a_paquete(paquete_ejecutar, true, sizeof(bool)); // le mando a cpu que tiene que chequear interrupcion
+				agregar_a_paquete(paquete_ejecutar, &chequea_interrupcion, sizeof(int)); // le mando a cpu que tiene que chequear interrupcion
 
 				enviar_paquete(paquete_ejecutar, conexion_cpu_retenida);
 				eliminar_paquete(paquete_ejecutar);
@@ -1123,6 +1131,56 @@ void *escuchar_kernel_memory(void *arg)
 			else
 			{
 				log_error(logger, "Se recibió confirmación de memoria para PID %d pero no está en ninguna CPU.", pid_aprobado);
+			}
+			break;
+		}
+		case ERROR_MEM_ALLOC:
+		{
+			// 1. Extraemos el PID que falló
+			t_list *paquete = recibir_paquete(conexion_kernel_memory);
+			int pid_error = *(int *)list_get(paquete, 0);
+			list_destroy_and_destroy_elements(paquete, free);
+
+			int id_cpu_retenida = -1;
+			t_proceso *proceso_a_finalizar = NULL;
+
+			// 2. Buscamos concurrentemente qué CPU tiene secuestrado a este PID
+			pthread_mutex_lock(&mutex_lista_cpu);
+			for (int i = 0; i < list_size(lista_conexiones_cpu); i++)
+			{
+				conexion_cpu *cpu = list_get(lista_conexiones_cpu, i);
+				if (cpu->ocupada && cpu->proceso_actual != NULL && cpu->proceso_actual->pid == pid_error)
+				{
+					id_cpu_retenida = cpu->id;
+					break;
+				}
+			}
+			pthread_mutex_unlock(&mutex_lista_cpu);
+
+			if (id_cpu_retenida != -1)
+			{
+				// 3. Desvinculamos el proceso de la CPU usando tu función segura
+				proceso_a_finalizar = liberar_cpu_y_obtener_proceso(id_cpu_retenida);
+
+				// 4. ¡Campanazo! Le avisamos al PCP que hay una CPU libre para que mande al siguiente
+				sem_post(&sem_cpus_libres);
+
+				// 5. Lo mandamos a EXIT y tiramos los logs obligatorios de la cátedra [cite: 160, 169]
+				proceso_a_finalizar->estado = ESTADO_EXIT;
+				log_info(logger, "## (%d) Pasa del estado EXEC al estado EXIT", proceso_a_finalizar->pid);
+				log_info(logger, "## (%d) finalizó su ejecución con motivo de OUT_OF_MEMORY", proceso_a_finalizar->pid);
+
+				// 6. ¡Súper Importante! Hay que avisarle a Memoria que destruya las estructuras de este PID [cite: 232]
+				t_paquete *paquete_fin = crear_paquete(FINALIZAR_PROCESO); // O el opcode que uses para esto
+				agregar_a_paquete(paquete_fin, &pid_error, sizeof(int));
+
+				enviar_paquete(paquete_fin, conexion_kernel_memory);
+
+				eliminar_paquete(paquete_fin);
+			}
+			else
+			{
+				log_error(logger, "Catástrofe: Llegó un ERROR_MEM_ALLOC para el PID %d pero no está en ninguna CPU.", pid_error);
 			}
 			break;
 		}
