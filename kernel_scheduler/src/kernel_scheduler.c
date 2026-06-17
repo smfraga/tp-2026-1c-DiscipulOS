@@ -209,6 +209,7 @@ void *planificador_corto_plazo(void *arg)
 
 		t_paquete *paquete_cpu = crear_paquete(EJECUTAR_PROCESO);
 		agregar_a_paquete(paquete_cpu, &(proceso_a_ejecutar->pid), sizeof(int));
+		agregar_a_paquete(paquete_cpu, false, sizeof(bool));
 
 		enviar_paquete(paquete_cpu, socket_cpu);
 		eliminar_paquete(paquete_cpu);
@@ -577,9 +578,8 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		agregar_a_paquete(paquete_km, &direccion_logica, sizeof(uint32_t));
 		agregar_a_paquete(paquete_km, &tamanio_a_imprimir, sizeof(uint32_t));
 
-		pthread_mutex_lock(&mutex_conexion_memory);
 		enviar_paquete(paquete_km, conexion_kernel_memory);
-		pthread_mutex_unlock(&mutex_conexion_memory);
+
 		eliminar_paquete(paquete_km);
 
 		break;
@@ -772,9 +772,7 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		agregar_a_paquete(paquete_km, &id_segmento, sizeof(int));
 		agregar_a_paquete(paquete_km, &tamanio, sizeof(int));
 
-		pthread_mutex_lock(&mutex_conexion_memory);
 		enviar_paquete(paquete_km, conexion_kernel_memory);
-		pthread_mutex_unlock(&mutex_conexion_memory);
 
 		eliminar_paquete(paquete_km);
 		break;
@@ -791,9 +789,7 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		agregar_a_paquete(paquete_km, &pid, sizeof(int));
 		agregar_a_paquete(paquete_km, &id_segmento, sizeof(int));
 
-		pthread_mutex_lock(&mutex_conexion_memory);
 		enviar_paquete(paquete_km, conexion_kernel_memory);
-		pthread_mutex_unlock(&mutex_conexion_memory);
 
 		eliminar_paquete(paquete_km);
 		break;
@@ -1119,6 +1115,7 @@ void *escuchar_kernel_memory(void *arg)
 
 				// La CPU espera recibir el PID a ejecutar
 				agregar_a_paquete(paquete_ejecutar, &pid_aprobado, sizeof(int));
+				agregar_a_paquete(paquete_ejecutar, true, sizeof(bool)); // le mando a cpu que tiene que chequear interrupcion
 
 				enviar_paquete(paquete_ejecutar, conexion_cpu_retenida);
 				eliminar_paquete(paquete_ejecutar);
@@ -1274,9 +1271,7 @@ void *hilo_esperar_cpus_y_compactar(void *arg)
 	// Le damos el OK a Kernel Memory
 	t_paquete *paquete_ok = crear_paquete(EJECUTAR_COMPACTACION);
 
-	pthread_mutex_lock(&mutex_conexion_memory);
 	enviar_paquete(paquete_ok, conexion_kernel_memory);
-	pthread_mutex_unlock(&mutex_conexion_memory);
 
 	eliminar_paquete(paquete_ok);
 
@@ -1337,9 +1332,7 @@ void enviar_nuevo_proceso_a_km(t_proceso *proceso)
 	int tamanio_path = strlen(proceso->path) + 1;
 	agregar_a_paquete(paquete_km, proceso->path, tamanio_path);
 
-	pthread_mutex_lock(&mutex_conexion_memory);
 	enviar_paquete(paquete_km, conexion_kernel_memory);
-	pthread_mutex_unlock(&mutex_conexion_memory);
 
 	eliminar_paquete(paquete_km);
 }
@@ -1560,9 +1553,8 @@ void recibir_respuestas_io(int socket)
 			agregar_a_paquete(paquete_km, &tam_a_escribir, sizeof(int));
 			agregar_a_paquete(paquete_km, texto_leido, tam_a_escribir);
 
-			pthread_mutex_lock(&mutex_conexion_memory);
 			enviar_paquete(paquete_km, conexion_kernel_memory);
-			pthread_mutex_unlock(&mutex_conexion_memory);
+
 			eliminar_paquete(paquete_km);
 
 			// ¡ATENCIÓN! No llamamos a gestionar_fin_de_io().
@@ -1752,9 +1744,7 @@ void *hilo_cronometro_suspension(void *args)
 		t_paquete *paquete_km = crear_paquete(SUSPENDER_PROCESO);
 		agregar_a_paquete(paquete_km, &pid_a_suspender, sizeof(int));
 
-		pthread_mutex_lock(&mutex_conexion_memory);
 		enviar_paquete(paquete_km, conexion_kernel_memory);
-		pthread_mutex_unlock(&mutex_conexion_memory);
 
 		eliminar_paquete(paquete_km);
 	}
@@ -1886,6 +1876,6 @@ void evaluar_des_suspension()
 	agregar_a_paquete(paquete, &pid_a_evaluar, sizeof(int));
 
 	enviar_paquete(paquete, conexion_kernel_memory);
-	
+
 	eliminar_paquete(paquete);
 }
