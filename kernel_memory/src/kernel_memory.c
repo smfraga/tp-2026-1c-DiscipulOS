@@ -20,7 +20,6 @@ bool *bitmap_swap;
 pthread_mutex_t mutex_bitmap_swap;
 sem_t sem_escritura_swap;
 sem_t sem_lectura_swap;
-sem_t sem_escritura_ms;
 char *buffer_lectura_swap = NULL;
 t_compactacion_pendiente compactacion_pendiente = {.esta_pendiente = false};
 pthread_mutex_t mutex_lectura_swap;
@@ -106,16 +105,19 @@ void esperar_conexiones(int server_fd)
 			pthread_create(&hilo, NULL, atender_cpu, conexion);
 			pthread_detach(hilo);
 			break;
+
 		case HANDSHAKE_MEMORY_STICK:
 			pthread_create(&hilo, NULL, atender_memory_stick, conexion);
 			pthread_detach(hilo);
 			break;
+			
 		case HANDSHAKE_SWAP:
 			conexion_swap = *conexion;
 			pthread_create(&hilo, NULL, atender_swap, NULL);
 			pthread_detach(hilo);
 			free(conexion);
 			break;
+
 		case HANDSHAKE_KERNEL_SCHEDULER:
 			conexion_ks = *conexion;
 			log_info(logger, "## Kernel Scheduler Conectado - FD del socket: %d", conexion_ks);
@@ -123,6 +125,7 @@ void esperar_conexiones(int server_fd)
 			pthread_detach(hilo);
 			free(conexion);
 			break;
+
 		default:
 			log_error(logger, "No se recibio un handshake");
 			close(*conexion);
@@ -464,7 +467,7 @@ void escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos)
 		eliminar_paquete(paquete);
 
 		// Se espera la confirmacion de la escritura
-		sem_wait(&sem_escritura_ms);
+		sem_wait(&ms_elegido->sem_escritura);
 
 		bytes_restantes_escribir -= bytes_escribir;
 		dir_actual += bytes_escribir;
@@ -1330,8 +1333,10 @@ void *atender_memory_stick(void *conexion)
 	ms->conexion = conex_ms;
 	ms->tamanio = tamanio;
 	ms->buffer_lectura = NULL;
+
 	pthread_mutex_init(&ms->mutex_ms, NULL);
 	sem_init(&ms->sem_lectura, 0, 0);
+	sem_init(&nuevo_ms->sem_escritura, 0, 0);.
 
 	pthread_mutex_lock(&mutex_memoria_fisica);
 
@@ -1423,9 +1428,11 @@ void recibir_operaciones_ms(t_memory_stick *ms)
 			list_destroy_and_destroy_elements(paq_resp, free);
 			break;
 		}
+
 		case CONFIRMACION_ESCRITURA:
-			sem_post(&sem_escritura_ms);
+			sem_post(&ms->sem_escritura);
 			break;
+
 		default:
 			log_error(logger, "MS se ha desconectado");
 
@@ -1516,7 +1523,6 @@ void recibir_operaciones_swap()
 			list_destroy(paq_resp);
 			break;
 		}
-
 		default:
 			log_error(logger, "SWAP se ha desconectado");
 			close(conexion_swap);

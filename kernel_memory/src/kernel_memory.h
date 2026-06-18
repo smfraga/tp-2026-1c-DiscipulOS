@@ -27,6 +27,7 @@ typedef struct
 	int tamanio;
 	pthread_mutex_t mutex_ms;
 	sem_t sem_lectura;
+	sem_t sem_escritura;
 	char *buffer_lectura;
 } t_memory_stick;
 
