@@ -1181,10 +1181,6 @@ void *atender_cpu(void *conexion)
 
 	int id = *(int *)list_get(datos_cpu, 0);
 
-	conexion_cpu *cpu = malloc(sizeof(conexion_cpu));
-	cpu->conexion = conex_cpu;
-	cpu->id = id;
-
 	log_info(logger, "## CPU %d Conectada", id);
 
 	uint32_t tamanio_maximo_segmento = config_get_int_value(config, "SEGMENT_MAX_SIZE");
@@ -1439,6 +1435,8 @@ void recibir_operaciones_ms(t_memory_stick *ms)
 
 			notificar_memoria_corrupta();
 
+			close(ms->conexion);
+
 			pthread_mutex_lock(&mutex_memoria_fisica);
 
 			list_remove_element(lista_memory_sticks, ms);
@@ -1446,7 +1444,6 @@ void recibir_operaciones_ms(t_memory_stick *ms)
 
 			pthread_mutex_unlock(&mutex_memoria_fisica);
 
-			close(ms->conexion);
 			return;
 		}
 	}
