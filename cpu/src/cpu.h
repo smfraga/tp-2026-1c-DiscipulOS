@@ -70,5 +70,5 @@ void loggear_estado_registros(int pid);
 bool etapa_execute_instruccion(char** instruccion_parseada, cod_instruccion instruccion_code, int pid, bool* pc_modificado);
 op_code etapa_check_interruption(int pid);
 void devolver_pid(int pid, op_code motivo);
-void ejecutar_ciclo_instruccion(int pid);
+void ejecutar_ciclo_instruccion(int pid, int check_interrupcion);
 void ciclo_principal();

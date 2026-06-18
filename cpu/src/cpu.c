@@ -841,9 +841,21 @@ void devolver_pid(int pid, op_code motivo)
 	log_debug(logger, "Se devolvió el PID %d al Kernel Scheduler por el motivo %d", pid, motivo);
 }
 
-void ejecutar_ciclo_instruccion(int pid)
+void ejecutar_ciclo_instruccion(int pid, int check_interrupcion)
 {
 	bool proceso_ejecutando = true;
+	if(check_interrupcion)
+	{
+		op_code motivo_desalojo = etapa_check_interruption(pid);
+		if (motivo_desalojo != -1)
+		{
+			log_debug(logger, "Interrumpiendo ejecución de PID %d antes de iniciar el ciclo de instrucciones", pid);
+			enviar_contexto_ejecucion(pid);
+			devolver_pid(pid, motivo_desalojo);
+			proceso_ejecutando = false;
+		}
+	}
+
 	while (proceso_ejecutando)
 	{
 		// 1 - Etapa FETCH
@@ -907,24 +919,23 @@ void ciclo_principal()
 		{
 			t_list *paquete_pid = recibir_paquete(conexion_kernel_scheduler);
 			int pid = *(int *)list_get(paquete_pid, 0);
-			list_destroy_and_destroy_elements(paquete_pid, free);
+    		int check_interrupcion = *(int *)list_get(paquete_pid, 1);
+    		list_destroy_and_destroy_elements(paquete_pid, free);
 
-			log_debug(logger, "Orden recibida: Ejecutar PID %d", pid);
+    		log_debug(logger, "Orden recibida: Ejecutar PID %d", pid);
 
-			pthread_mutex_lock(&mutex_cpu);
-			pid_en_ejecucion = pid;
-			interrupcion_pendiente = false;
-			pthread_mutex_unlock(&mutex_cpu);
-			// se solicita al Kernel Memory el contexto de ejecucion del proceso a ejecutar en base al PID recibido
-			solicitar_contexto_ejecucion(pid);
-			// se realiza la ejecucion del ciclo de instruccion al obtener el contexto de ejecucion
-			ejecutar_ciclo_instruccion(pid);
+    		pthread_mutex_lock(&mutex_cpu);
+    		pid_en_ejecucion = pid;
+    		interrupcion_pendiente = false;
+    		pthread_mutex_unlock(&mutex_cpu);
+    
+    		solicitar_contexto_ejecucion(pid);
 
-			pthread_mutex_lock(&mutex_cpu);
-			pid_en_ejecucion = -1;
-			pthread_mutex_unlock(&mutex_cpu);
+    		ejecutar_ciclo_instruccion(pid, check_interrupcion);
 
-			// informar_disponibilidad_cpu(conexion_kernel_scheduler, id);
+    		pthread_mutex_lock(&mutex_cpu);
+    		pid_en_ejecucion = -1;
+    		pthread_mutex_unlock(&mutex_cpu);
 		}
 		else
 		{
