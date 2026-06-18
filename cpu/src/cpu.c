@@ -454,44 +454,41 @@ bool ejecutar_instruccion_jnz(char *registro, char *instruccion)
 
 int obtener_socket_memory_stick(t_memory_stick *memory_stick)
 {
+	// 1. Bloqueamos el mutex desde el principio para evitar condiciones de carrera
 	pthread_mutex_lock(&mutex_conexiones_ms);
+
+	// Si ya nos conectamos previamente, devolvemos el socket existente
 	if (memory_stick->socket != -1)
 	{
 		pthread_mutex_unlock(&mutex_conexiones_ms);
 		return memory_stick->socket;
 	}
-	pthread_mutex_unlock(&mutex_conexiones_ms);
-	log_debug(logger, "Conectando con Memory Stick ID %d en %s:%s", memory_stick->id, memory_stick->ip, memory_stick->puerto);
-	int nuevo_socket = conectar_con_modulo(memory_stick->ip, memory_stick->puerto, config_cpu);
-	log_debug(logger, "Socket obtenido al conectar con Memory Stick ID %d: %d", memory_stick->id, nuevo_socket);
+
+	// 2. Inyectamos los valores dinámicos al config de la CPU con claves temporales
+	config_set_value(config_cpu, "TEMP_MS_IP", memory_stick->ip);
+	config_set_value(config_cpu, "TEMP_MS_PUERTO", memory_stick->puerto);
+
+	int nuevo_socket = conectar_con_modulo("TEMP_MS_IP", "TEMP_MS_PUERTO", config_cpu);
+
 	if (nuevo_socket >= 0)
 	{
-		int op_code = HANDSHAKE_CPU;
-		send(nuevo_socket, &op_code, sizeof(int), 0);
+		// 4. Enviamos el paquete de Handshake usando la función que ya tenés en cpu.c
+		// Esto le envía al MS el paquete completo con el id_cpu que necesita para su log.
+		handshake(nuevo_socket);
 
-		int cod_op = recibir_operacion(nuevo_socket);
-		if (cod_op == HANDSHAKE_MEMORY_STICK)
-		{
-			t_list *paquete = recibir_paquete(nuevo_socket);
-			int id_ms = *(int *)list_get(paquete, 0);
-			int tamanio_ms = *(int *)list_get(paquete, 2);
+		// Guardamos el socket para re-usarlo en las próximas instrucciones
+		memory_stick->socket = nuevo_socket;
 
-			memory_stick->socket = nuevo_socket;
-			memory_stick->id = id_ms;
-			memory_stick->tamanio = tamanio_ms;
-
-			list_destroy_and_destroy_elements(paquete, free);
-
-			pthread_mutex_lock(&mutex_conexiones_ms);
-			list_add(tabla_memory_sticks, memory_stick);
-			pthread_mutex_unlock(&mutex_conexiones_ms);
-			log_debug(logger, "Conexión establecida con Memory Stick en %s:%s", memory_stick->ip, memory_stick->puerto);
-		}
+		log_debug(logger, "Conexión establecida con Memory Stick en %s:%s", 
+				  memory_stick->ip, memory_stick->puerto);
 	}
 	else
 	{
-		log_error(logger, "Error al conectar con Memory Stick en %s:%s", memory_stick->ip, memory_stick->puerto);
+		log_error(logger, "Error al conectar con Memory Stick en %s:%s", 
+				  memory_stick->ip, memory_stick->puerto);
 	}
+
+	pthread_mutex_unlock(&mutex_conexiones_ms);
 
 	return nuevo_socket;
 }
