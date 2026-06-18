@@ -39,7 +39,6 @@ int main(int argc, char *argv[])
 
 	sem_init(&sem_lectura_swap, 0, 0);
 	sem_init(&sem_escritura_swap, 0, 0);
-	sem_init(&sem_escritura_ms, 0, 0);
 
 	char *puerto;
 	char *archivo_config = argv[1];
@@ -76,7 +75,6 @@ int main(int argc, char *argv[])
 
 	sem_destroy(&sem_escritura_swap);
 	sem_destroy(&sem_lectura_swap);
-	sem_destroy(&sem_escritura_ms);
 
 	free(bitmap_swap);
 	free(buffer_lectura_swap);
@@ -1336,7 +1334,7 @@ void *atender_memory_stick(void *conexion)
 
 	pthread_mutex_init(&ms->mutex_ms, NULL);
 	sem_init(&ms->sem_lectura, 0, 0);
-	sem_init(&nuevo_ms->sem_escritura, 0, 0);.
+	sem_init(&ms->sem_escritura, 0, 0);
 
 	pthread_mutex_lock(&mutex_memoria_fisica);
 
@@ -1356,6 +1354,9 @@ void *atender_memory_stick(void *conexion)
 	free(conexion);
 
 	recibir_operaciones_ms(ms);
+
+	sem_destroy(&ms->sem_escritura);
+	sem_destroy(&ms->sem_lectura);	
 
 	return NULL;
 }
