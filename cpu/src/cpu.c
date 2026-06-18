@@ -172,7 +172,6 @@ void solicitar_contexto_ejecucion(int pid)
 	log_debug(logger, "Solicitud del contexto de ejecución del PID %d realizada", pid);
 
 	int cod_op = recibir_operacion(conexion_kernel_memory);
-	log_debug(logger, "Cod op = %d", cod_op);
 	if (cod_op == RESPUESTA_CONTEXTO_EJECUCION)
 	{
 		recibir_contexto_ejecucion(&registros);
@@ -192,7 +191,6 @@ char *etapa_fetch_instruccion(int pid, uint32_t pc)
 	log_debug(logger, "Solicitud de instrucción a ejecutar del proceso (PID %d, PC %u) realizada", pid, pc);
 
 	int cod_op = recibir_operacion(conexion_kernel_memory);
-	log_debug(logger, "Cod op = %d", cod_op);
 	if (cod_op == RESPUESTA_INSTRUCCION)
 	{
 		t_list *paquete_recibido = recibir_paquete(conexion_kernel_memory);
@@ -671,7 +669,8 @@ void enviar_contexto_ejecucion(int pid)
 
 	log_debug(logger, "Se envío el contexto de ejecución del PID %d al Kernel Memory", pid);
 
-	if(recibir_operacion(conexion_kernel_memory) == OK_ACTUALIZAR_CONTEXTO_EJECUCION)
+	int op_code = recibir_operacion(conexion_kernel_memory);
+	if( op_code == OK_ACTUALIZAR_CONTEXTO_EJECUCION)
 	{
 		log_debug(logger, "El kernel memory actualizo el contexto de ejecucion del PID %d", pid);
 	}

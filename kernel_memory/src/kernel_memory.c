@@ -1261,9 +1261,8 @@ void actualizar_contexto_ejecucion(int conexion)
 	actualizar_registros(pid, registros);
 	list_destroy_and_destroy_elements(paquete, free);
 
-	t_paquete *nuevo_paquete = crear_paquete(OK_ACTUALIZAR_CONTEXTO_EJECUCION);
-	enviar_paquete(nuevo_paquete, conexion);
-	eliminar_paquete(nuevo_paquete);
+	int op_code = OK_ACTUALIZAR_CONTEXTO_EJECUCION;
+	send(conexion, &op_code, sizeof(int), 0);
 }
 
 void actualizar_registros(int pid, t_registros *registros_actualizados)

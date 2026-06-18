@@ -1886,13 +1886,10 @@ void gestionar_fin_de_io(t_proceso *proceso)
 	}
 	else if (proceso->estado == SUSP_BLOCK)
 	{
-		// lo mando al swap
-
 		remover_proceso_de_lista_por_pid(estado_susp_block, proceso->pid);
 
 		proceso->estado = SUSP_READY;
 
-		// Logs obligatorios de la cátedra[cite: 18]
 		log_info(logger, "## (%d) Pasa del estado SUSP_BLOCK al estado SUSP_READY", proceso->pid);
 		log_info(logger, "## (%d) finalizó IO y pasa a SUSP. READY", proceso->pid);
 
@@ -1902,10 +1899,13 @@ void gestionar_fin_de_io(t_proceso *proceso)
 		// Lo mandamos a la fila de los suspendidos que quieren volver
 		pthread_mutex_lock(&mutex_estado_susp_ready);
 		list_add(estado_susp_ready, proceso);
+        
+		// ¡EL ARREGLO VA ACÁ! Reiniciamos el índice de búsqueda para que evalúe desde el más prioritario
+		indice_des_suspension = 0;
 		pthread_mutex_unlock(&mutex_estado_susp_ready);
 
-		// ¡OJO! Acá NO hacemos sem_post(&sem_ready) porque el proceso NO está en memoria principal.
-		// Va a depender del Paso 3 (El Rescate) traerlo de vuelta.
+		// Le avisamos al sistema que hay un nuevo candidato para intentar traer a memoria
+		evaluar_des_suspension(); 
 	}
 	else
 	{
