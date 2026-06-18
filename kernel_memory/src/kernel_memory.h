@@ -17,12 +17,6 @@ typedef struct
 typedef struct
 {
 	int conexion;
-	int id;
-} conexion_cpu;
-
-typedef struct
-{
-	int conexion;
 	int direccion_fisica;
 	int tamanio;
 	pthread_mutex_t mutex_ms;
