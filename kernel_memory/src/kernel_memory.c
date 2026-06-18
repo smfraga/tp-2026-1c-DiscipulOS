@@ -11,6 +11,8 @@ int tamanio_max_segmento;
 t_config *config;
 pthread_mutex_t mutex_lista_procesos;
 t_list *lista_memory_sticks;
+t_list *lista_cpus_conectadas;
+pthread_mutex_t mutex_lista_cpus_conectadas;
 pthread_mutex_t mutex_memoria_fisica;
 t_list *lista_huecos;
 t_list *tabla_segmentos;
@@ -33,6 +35,7 @@ int main(int argc, char *argv[])
 
 	error_argumentos(argc, 1);
 
+	pthread_mutex_init(&mutex_lista_cpus_conectadas, NULL);
 	pthread_mutex_init(&mutex_lista_procesos, NULL);
 	pthread_mutex_init(&mutex_memoria_fisica, NULL);
 	pthread_mutex_init(&mutex_lectura_swap, NULL);
@@ -41,8 +44,10 @@ int main(int argc, char *argv[])
 	sem_init(&sem_escritura_swap, 0, 0);
 
 	char *puerto;
+	char *puerto_nuevos_memory_sticks;
 	char *archivo_config = argv[1];
 	lista_memory_sticks = list_create();
+	lista_cpus_conectadas = list_create();
 	lista_procesos = list_create();
 	lista_huecos = list_create();
 	tabla_segmentos = list_create();
@@ -52,6 +57,7 @@ int main(int argc, char *argv[])
 	logger = iniciar_logger("kernel_memory.log", "KERNEL_MEMORY", log_level);
 
 	puerto = procesar_puerto(config);
+	puerto_nuevos_memory_sticks = config_get_string_value(config, "PUERTO_NUEVOS_MEMORY_STICKS");
 	scripts_basepath = config_get_string_value(config, "SCRIPTS_BASEPATH");
 	allocation_strategy = config_get_string_value(config, "ALLOCATION_STRATEGY");
 	tamanio_max_segmento = config_get_int_value(config, "SEGMENT_MAX_SIZE");
@@ -59,16 +65,20 @@ int main(int argc, char *argv[])
 	compaction_delay = config_get_int_value(config, "COMPACTION_DELAY");
 
 	int server_fd = iniciar_servidor(puerto);
+	int server_nuevos_memory_sticks_fd = iniciar_servidor(puerto_nuevos_memory_sticks);
 
 	esperar_conexiones(server_fd);
+	esperar_conexiones(server_nuevos_memory_sticks_fd);
 
 	log_destroy(logger);
 	config_destroy(config);
 
 	list_destroy_and_destroy_elements(lista_memory_sticks, free);
+	list_destroy_and_destroy_elements(lista_cpus_conectadas, free);
 	list_destroy_and_destroy_elements(lista_huecos, free);
 	list_destroy_and_destroy_elements(tabla_segmentos, free);
 
+	pthread_mutex_destroy(&mutex_lista_cpus_conectadas);
 	pthread_mutex_destroy(&mutex_lista_procesos);
 	pthread_mutex_destroy(&mutex_memoria_fisica);
 	pthread_mutex_destroy(&mutex_bitmap_swap);
@@ -100,6 +110,9 @@ void esperar_conexiones(int server_fd)
 		switch (cod_op)
 		{
 		case HANDSHAKE_CPU:
+			pthread_mutex_lock(&mutex_lista_cpus_conectadas);
+    		list_add(lista_cpus_conectadas, (void *)(intptr_t)conexion);
+    		pthread_mutex_unlock(&mutex_lista_cpus_conectadas);
 			pthread_create(&hilo, NULL, atender_cpu, conexion);
 			pthread_detach(hilo);
 			break;
@@ -1189,6 +1202,25 @@ void *atender_cpu(void *conexion)
 	enviar_paquete(paquete, conex_cpu);
 	eliminar_paquete(paquete);
 
+	pthread_mutex_lock(&mutex_memoria_fisica);
+    int cantidad_ms = list_size(lista_memory_sticks);
+    
+    t_paquete *paquete_ms = crear_paquete(LISTA_MEMORY_STICKS);
+
+    for (int i = 0; i < cantidad_ms; i++)
+    {
+        t_memory_stick *ms = list_get(lista_memory_sticks, i);
+        
+        agregar_a_paquete(paquete_ms, &(ms->id), sizeof(int));
+        agregar_a_paquete(paquete_ms, &(ms->direccion_fisica), sizeof(int));
+        agregar_a_paquete(paquete_ms, &(ms->tamanio), sizeof(int));
+        agregar_a_paquete(paquete_ms, ms->ip, strlen(ms->ip) + 1);
+        agregar_a_paquete(paquete_ms, ms->puerto, strlen(ms->puerto) + 1);
+    }
+    
+    enviar_paquete(paquete_ms, conex_cpu);
+    eliminar_paquete(paquete_ms);
+    pthread_mutex_unlock(&mutex_memoria_fisica);
 	list_destroy_and_destroy_elements(datos_cpu, free);
 	free(conexion);
 
@@ -1325,10 +1357,14 @@ void *atender_memory_stick(void *conexion)
 	t_list *datos_memory_stick = recibir_paquete(conex_ms);
 
 	int tamanio = *(int *)list_get(datos_memory_stick, 0);
+	char *ip = string_duplicate((char *)list_get(datos_memory_stick, 2));
+    char *puerto = string_duplicate((char *)list_get(datos_memory_stick, 4));
 
 	t_memory_stick *ms = malloc(sizeof(t_memory_stick));
 	ms->conexion = conex_ms;
 	ms->tamanio = tamanio;
+	ms->ip = ip;
+	ms->puerto = puerto;
 	ms->buffer_lectura = NULL;
 
 	pthread_mutex_init(&ms->mutex_ms, NULL);
@@ -1337,6 +1373,7 @@ void *atender_memory_stick(void *conexion)
 
 	pthread_mutex_lock(&mutex_memoria_fisica);
 
+	ms->id = list_size(lista_memory_sticks) + 1;
 	ms->direccion_fisica = obtener_direccion_fisica();
 
 	actualizar_hueco(ms->direccion_fisica, tamanio);
@@ -1344,6 +1381,7 @@ void *atender_memory_stick(void *conexion)
 	list_add(lista_memory_sticks, ms);
 
 	notificar_aumento_memoria();
+	notificar_nuevo_memory_stick(ms);
 
 	pthread_mutex_unlock(&mutex_memoria_fisica);
 
@@ -1357,6 +1395,8 @@ void *atender_memory_stick(void *conexion)
 	sem_destroy(&ms->sem_escritura);
 	sem_destroy(&ms->sem_lectura);	
 
+	free(ms->ip);
+	free(ms->puerto);
 	return NULL;
 }
 
@@ -1364,6 +1404,24 @@ void notificar_aumento_memoria()
 {
 	t_paquete *paquete = crear_paquete(AUMENTO_MEMORIA);
 	enviar_paquete(paquete, conexion_ks);
+	eliminar_paquete(paquete);
+}
+
+void notificar_nuevo_memory_stick(t_memory_stick *ms)
+{
+	t_paquete *paquete = crear_paquete(NUEVO_MEMORY_STICK);
+	agregar_a_paquete(paquete, &ms->id, sizeof(int));
+	agregar_a_paquete(paquete, &ms->direccion_fisica, sizeof(int));
+	agregar_a_paquete(paquete, ms->ip, strlen(ms->ip) + 1);
+	agregar_a_paquete(paquete, ms->puerto, strlen(ms->puerto) + 1);
+	
+	pthread_mutex_lock(&mutex_lista_cpus_conectadas);
+    for (int i = 0; i < list_size(lista_cpus_conectadas); i++)
+    {
+        int socket_cpu = (int)(intptr_t)list_get(lista_cpus_conectadas, i);
+        enviar_paquete(paquete, socket_cpu);
+    }
+    pthread_mutex_unlock(&mutex_lista_cpus_conectadas);
 	eliminar_paquete(paquete);
 }
 
@@ -1442,6 +1500,9 @@ void recibir_operaciones_ms(t_memory_stick *ms)
 
 			pthread_mutex_lock(&mutex_memoria_fisica);
 
+			free(ms->ip);
+			free(ms->puerto);
+			free(ms->buffer_lectura);
 			list_remove_element(lista_memory_sticks, ms);
 			free(ms);
 

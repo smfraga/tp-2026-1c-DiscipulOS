@@ -30,14 +30,22 @@ int main(int argc, char *argv[])
 	pthread_mutex_init(&mutex_tabla_segmentos, NULL);
 
 	conexion_kernel_memory = conectar_con_modulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config_cpu);
+	conexion_nuevos_memory_sticks = conectar_con_modulo("IP_KERNEL_MEMORY", "PUERTO_NUEVOS_MEMORY_STICKS", config_cpu);
 	conexion_kernel_scheduler = conectar_con_modulo("IP_KERNEL_SCHEDULER", "PUERTO_KERNEL_SCHEDULER", config_cpu);
 	conexion_interrupciones = conectar_con_modulo("IP_KERNEL_SCHEDULER", "PUERTO_INTERRUPCIONES", config_cpu);
 	log_debug(logger, "CPU %d conectada y esperando", id_cpu);
 
 	handshake(conexion_kernel_memory);
+	handshake(conexion_nuevos_memory_sticks);
 	recibir_tamanio_maximo_segmento();
+	recibir_memory_sticks();
 	handshake(conexion_kernel_scheduler);
 	handshake(conexion_interrupciones);
+
+	
+	pthread_t hilo_nuevos_memory_sticks;
+	pthread_create(&hilo_nuevos_memory_sticks, NULL, escuchar_nuevos_memory_sticks, &conexion_nuevos_memory_sticks);
+	pthread_detach(hilo_nuevos_memory_sticks);
 
 	pthread_t hilo_interrupciones;
 	pthread_create(&hilo_interrupciones, NULL, escuchar_interrupciones, &conexion_interrupciones);
@@ -87,6 +95,41 @@ void recibir_tamanio_maximo_segmento()
 	}
 }
 
+void recibir_memory_sticks() 
+{
+	int cod_op = recibir_operacion(conexion_kernel_memory);
+	if (cod_op == LISTA_MEMORY_STICKS)
+    {
+        t_list *paquete_ms = recibir_paquete(conexion_kernel_memory);
+        
+        int i = 0;
+        int cantidad_ms = list_size(paquete_ms) / 5; 
+        
+        for(int j = 0; j < cantidad_ms; j++)
+        {
+            t_memory_stick *ms = malloc(sizeof(t_memory_stick));
+            ms->id = *(int *)list_get(paquete_ms, i++);
+            ms->base_fisica_global = *(int *)list_get(paquete_ms, i++);
+            ms->tamanio = *(int *)list_get(paquete_ms, i++);
+            
+            char *ip = (char *)list_get(paquete_ms, i++);
+            char *puerto = (char *)list_get(paquete_ms, i++);
+            ms->ip = string_duplicate(ip);
+            ms->puerto = string_duplicate(puerto);
+            ms->socket = -1; 
+            
+            list_add(tabla_memory_sticks, ms);
+            log_debug(logger, "Memory Stick %d agregado (Base: %d, Tamaño: %d)", ms->id, ms->base_fisica_global, ms->tamanio);
+        }
+        list_destroy_and_destroy_elements(paquete_ms, free);
+    }
+    else
+    {
+        log_error(logger, "Error en handshake: Se esperaba LISTA_MEMORY_STICKS, se recibió: %d", cod_op);
+        return;
+    }
+}
+
 void destruir_segmento(void *elemento)
 {
 	t_segmento_cpu *seg = (t_segmento_cpu *)elemento;
@@ -109,6 +152,42 @@ void informar_disponibilidad_cpu()
 	eliminar_paquete(paquete);
 
 	log_debug(logger, "CPU %d esperando a recibir órdenes para ejecutar procesos...", id_cpu);
+}
+
+void *escuchar_nuevos_memory_sticks(void *arg)
+{
+	int conexion = *(int *)arg;
+	while(1)
+	{
+		int cod_op = recibir_operacion(conexion);
+		if(cod_op == NUEVO_MEMORY_STICK)
+		{
+			t_list *paquete = recibir_paquete(conexion);
+			t_memory_stick *ms = malloc(sizeof(t_memory_stick));
+			ms->id = *(int *)list_get(paquete, 0);
+			ms->base_fisica_global = *(int *)list_get(paquete, 1);
+			ms->tamanio = *(int *)list_get(paquete, 2);
+			
+			char *ip = (char *)list_get(paquete, 3);
+			char *puerto = (char *)list_get(paquete, 4);
+			ms->ip = string_duplicate(ip);
+			ms->puerto = string_duplicate(puerto);
+			ms->socket = -1; 
+			
+			pthread_mutex_lock(&mutex_conexiones_ms);
+			list_add(tabla_memory_sticks, ms);
+			pthread_mutex_unlock(&mutex_conexiones_ms);
+
+			log_info(logger, "Nuevo Memory Stick agregado: ID %d, Base Global %d, Tamaño %d", ms->id, ms->base_fisica_global, ms->tamanio);
+
+			list_destroy_and_destroy_elements(paquete, free);
+		}
+		else
+		{
+			log_error(logger, "Error en canal de nuevos Memory Sticks: Se esperaba NUEVO_MEMORY_STICK, se recibió: %d", cod_op);
+			return NULL;
+		}
+	}
 }
 
 void *escuchar_interrupciones(void *arg)
@@ -382,8 +461,9 @@ int obtener_socket_memory_stick(t_memory_stick *memory_stick)
 		return memory_stick->socket;
 	}
 	pthread_mutex_unlock(&mutex_conexiones_ms);
-
+	log_debug(logger, "Conectando con Memory Stick ID %d en %s:%s", memory_stick->id, memory_stick->ip, memory_stick->puerto);
 	int nuevo_socket = conectar_con_modulo(memory_stick->ip, memory_stick->puerto, config_cpu);
+	log_debug(logger, "Socket obtenido al conectar con Memory Stick ID %d: %d", memory_stick->id, nuevo_socket);
 	if (nuevo_socket >= 0)
 	{
 		int op_code = HANDSHAKE_CPU;
@@ -597,11 +677,9 @@ bool mmu_escribir_memoria(int direccion_logica, int tamanio_a_escribir, void *co
 	int direccion_fisica_global = segmento->base_fisica + desplazamiento_segmento;
 	int bytes_restantes = tamanio_a_escribir;
 	int bytes_procesados = 0;
-
 	while (bytes_restantes > 0)
 	{
 		t_memory_stick *memory_stick = buscar_memory_stick(direccion_fisica_global);
-
 		if (memory_stick == NULL)
 		{
 			log_error(logger, "Dirección Física %d fuera de rango de Memory Sticks", direccion_fisica_global);
@@ -619,11 +697,11 @@ bool mmu_escribir_memoria(int direccion_logica, int tamanio_a_escribir, void *co
 		{
 			bytes_a_escribir = bytes_disponibles_en_ms;
 		}
-
-		int socket_ms = obtener_socket_memory_stick(memory_stick);
+		log_debug(logger, "Preparando escritura en Memory Stick. Dirección Física: %d, Bytes a escribir: %d", direccion_fisica_global, bytes_a_escribir);
+		int socket_ms = obtener_socket_memory_stick(memory_stick);	
+		log_debug(logger, "Socket del Memory Stick obtenido: %d", socket_ms);
 		if (socket_ms == -1)
 			return false;
-
 		void *fragmento_a_escribir = (uint8_t *)contenido_a_escribir + bytes_procesados;
 
 		bool escritura_exitosa = pedir_escritura_memory_stick(socket_ms, direccion_fisica_global, bytes_a_escribir, fragmento_a_escribir);
@@ -662,7 +740,6 @@ bool ejecutar_instruccion_mov_out(char *registro_datos)
 	int direccion_logica = (int)leer_registro("DI");
 	int tamanio = obtener_tamanio_registro(registro_datos);
 	uint32_t contenido_a_escribir = leer_registro(registro_datos);
-
 	if (mmu_escribir_memoria(direccion_logica, tamanio, &contenido_a_escribir))
 	{
 		return true;

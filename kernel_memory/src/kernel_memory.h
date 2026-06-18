@@ -19,6 +19,9 @@ typedef struct
 	int conexion;
 	int direccion_fisica;
 	int tamanio;
+	char *ip;
+	char *puerto;
+	int id;
 	pthread_mutex_t mutex_ms;
 	sem_t sem_lectura;
 	sem_t sem_escritura;
@@ -93,6 +96,7 @@ char *obtener_instruccion(int pid, uint32_t pc);
 /*---------------------------------------------------MEMORY STICK-------------------------------------------------------------*/
 void *atender_memory_stick(void *conexion);
 void notificar_aumento_memoria();
+void notificar_nuevo_memory_stick(t_memory_stick *ms);
 void actualizar_hueco(int base_nuevo_ms, int tamanio_nuevo_ms);
 int obtener_direccion_fisica();
 void recibir_operaciones_ms(t_memory_stick *ms);
