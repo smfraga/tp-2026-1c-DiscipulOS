@@ -121,7 +121,7 @@ void leer_bloque(int conexion)
     log_info(logger, "## Lectura del bloque: %d", *num_bloque);
 
     FILE *file = fopen(swap_path, "rb"); // "rb" = Read Binary (solo lectura)
-    if (file_swap == NULL)
+    if (file == NULL)
     {
         log_error(logger, "No se pudo crear el archivo SWAP en: %s", swap_path);
         abort();
