@@ -45,7 +45,6 @@ typedef enum
     INTERRUPCION,
     FIN_QUANTUM,
     SYSCALL,
-    SEG_FAULT,
 
     // MEMORY STICK - CPU - KERNEL MEMORY - KERNEL SCHEDULER
     SOLICITUD_LECTURA_MEMORIA,
@@ -129,7 +128,8 @@ typedef enum
     INIT_PROC,
     EXIT,
     ERROR,
-    PROCESO_DESALOJADO
+    PROCESO_DESALOJADO,
+    SEG_FAULT
 } cod_instruccion;
 
 typedef struct

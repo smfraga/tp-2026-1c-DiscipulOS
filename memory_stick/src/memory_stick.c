@@ -2,8 +2,7 @@
 
 #include "memory_stick.h"
 
-
-int main(int argc, char *argv[]) 
+int main(int argc, char *argv[])
 {
 
 	error_argumentos(argc, 2);
@@ -24,133 +23,141 @@ int main(int argc, char *argv[])
 	memory_delay = config_get_int_value(config, "MEMORY_DELAY");
 
 	espacio_memoria_real = malloc(tamanio_memoria);
-    memset(espacio_memoria_real, 0, tamanio_memoria);
+	memset(espacio_memoria_real, 0, tamanio_memoria);
 
 	pthread_mutex_init(&mutex_memoria, NULL);
 	lista_sockets = list_create();
 
 	int server_fd = iniciar_servidor(puerto);
-	
-    conexion_kernel_memory = conectar_con_modulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config);
+
+	conexion_kernel_memory = conectar_con_modulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config);
 	log_info(logger, "## Conectado a Kernel Memory");
-	
+
 	handshake(ip, puerto);
 
 	pthread_t hilo_kernel_memory;
-    pthread_create(&hilo_kernel_memory, NULL, atender_peticiones, (void *)(intptr_t)conexion_kernel_memory);
-    pthread_detach(hilo_kernel_memory);
-    // liberar_conexion(conexion_kernel_memory);
+	pthread_create(&hilo_kernel_memory, NULL, atender_peticiones, (void *)(intptr_t)conexion_kernel_memory);
+	pthread_detach(hilo_kernel_memory);
+	// liberar_conexion(conexion_kernel_memory);
 
 	esperar_conexiones(server_fd);
 
 	pthread_mutex_destroy(&mutex_memoria);
-    log_destroy(logger);
-    config_destroy(config);
+	log_destroy(logger);
+	config_destroy(config);
 	free(espacio_memoria_real);
-    list_destroy(lista_sockets);
+	list_destroy(lista_sockets);
 
 	return 0;
 }
 
-bool direccion_es_valida(uint32_t desplazamiento, uint32_t tamanio) 
+bool direccion_es_valida(uint32_t desplazamiento, uint32_t tamanio)
 {
-    return (desplazamiento + tamanio <= tamanio_memoria);
+	return (desplazamiento + tamanio <= tamanio_memoria);
 }
 
-void procesar_lectura(int conexion) 
+void procesar_lectura(int conexion)
 {
-	t_list* paquete_lectura = recibir_paquete(conexion);
-    int desplazamiento = *(int*)list_get(paquete_lectura, 0);
-	int tamanio_a_leer = *(int*)list_get(paquete_lectura, 1);
+	t_list *paquete_lectura = recibir_paquete(conexion);
+	int desplazamiento = *(int *)list_get(paquete_lectura, 0);
+	int tamanio_a_leer = *(int *)list_get(paquete_lectura, 1);
 
 	log_debug(logger, "Petición de lectura: %d bytes desde la dirección física %d", tamanio_a_leer, desplazamiento);
 
-	if (!direccion_es_valida(desplazamiento, tamanio_a_leer)) {
-        log_error(logger, "Intento de lectura fuera de límites. Desplazamiento: %d, Tamanio: %d", desplazamiento, tamanio_a_leer);
-        list_destroy_and_destroy_elements(paquete_lectura, free);
-        return;
-    }
+	if (!direccion_es_valida(desplazamiento, tamanio_a_leer))
+	{
+		log_error(logger, "Intento de lectura fuera de límites. Desplazamiento: %d, Tamanio: %d", desplazamiento, tamanio_a_leer);
+		list_destroy_and_destroy_elements(paquete_lectura, free);
+		return;
+	}
 
 	usleep(memory_delay * 1000);
-            
-    void *contenido_leido = malloc(tamanio_a_leer);
+
+	void *contenido_leido = malloc(tamanio_a_leer);
 
 	pthread_mutex_lock(&mutex_memoria);
-	memcpy(contenido_leido, (char*)espacio_memoria_real + desplazamiento, (size_t)tamanio_a_leer);
-    pthread_mutex_unlock(&mutex_memoria);
+	memcpy(contenido_leido, (char *)espacio_memoria_real + desplazamiento, (size_t)tamanio_a_leer);
+	pthread_mutex_unlock(&mutex_memoria);
 	log_info(logger, "## Lectura de %d bytes", tamanio_a_leer);
 
-    t_paquete* respuesta = crear_paquete(CONFIRMACION_LECTURA);
-    agregar_a_paquete(respuesta, contenido_leido, tamanio_a_leer);
+	t_paquete *respuesta = crear_paquete(CONFIRMACION_LECTURA);
+	agregar_a_paquete(respuesta, contenido_leido, tamanio_a_leer);
 	agregar_a_paquete(respuesta, &tamanio_a_leer, sizeof(int));
-    enviar_paquete(respuesta, conexion);
-    eliminar_paquete(respuesta);
+	enviar_paquete(respuesta, conexion);
+	eliminar_paquete(respuesta);
 
 	free(contenido_leido);
-    list_destroy_and_destroy_elements(paquete_lectura, free);
+	list_destroy_and_destroy_elements(paquete_lectura, free);
 }
 
 void procesar_escritura(int conexion)
 {
-	t_list* paquete_escritura = recibir_paquete(conexion);
-    int desplazamiento = *(int*)list_get(paquete_escritura, 0);
-    int tamanio_a_escribir = *(int*)list_get(paquete_escritura, 1);
+	t_list *paquete_escritura = recibir_paquete(conexion);
+	int desplazamiento = *(int *)list_get(paquete_escritura, 0);
+	int tamanio_a_escribir = *(int *)list_get(paquete_escritura, 1);
 	void *contenido_a_escribir = list_get(paquete_escritura, 2);
 
 	log_debug(logger, "Petición de escritura: %d bytes en la dirección física %d", tamanio_a_escribir, desplazamiento);
 
-    if (!direccion_es_valida(desplazamiento, tamanio_a_escribir)) {
-        log_error(logger, "Intento de escritura fuera de límites. Desplazamiento: %d, Tamanio: %d", desplazamiento, tamanio_a_escribir);
-        list_destroy_and_destroy_elements(paquete_escritura, free);
-        return;
-    }
+	if (!direccion_es_valida(desplazamiento, tamanio_a_escribir))
+	{
+		log_error(logger, "Intento de escritura fuera de límites. Desplazamiento: %d, Tamanio: %d", desplazamiento, tamanio_a_escribir);
+		list_destroy_and_destroy_elements(paquete_escritura, free);
+		return;
+	}
 
 	usleep(memory_delay * 1000);
-            
+
 	pthread_mutex_lock(&mutex_memoria);
-    memcpy((char*)espacio_memoria_real + desplazamiento, contenido_a_escribir, (size_t)tamanio_a_escribir);
-    pthread_mutex_unlock(&mutex_memoria);
+	memcpy((char *)espacio_memoria_real + desplazamiento, contenido_a_escribir, (size_t)tamanio_a_escribir);
+	pthread_mutex_unlock(&mutex_memoria);
 	log_info(logger, "## Escritura de %d bytes", tamanio_a_escribir);
 
-    t_paquete* respuesta = crear_paquete(CONFIRMACION_ESCRITURA);
-    enviar_paquete(respuesta, conexion);
-    eliminar_paquete(respuesta);
+	t_paquete *respuesta = crear_paquete(CONFIRMACION_ESCRITURA);
+	enviar_paquete(respuesta, conexion);
+	eliminar_paquete(respuesta);
 
-    list_destroy_and_destroy_elements(paquete_escritura, free);
+	list_destroy_and_destroy_elements(paquete_escritura, free);
 }
 
-void *atender_peticiones(void* arg)
+void *atender_peticiones(void *arg)
 {
 	int socket_cliente = (int)(intptr_t)arg;
-	
-	while (true) 
-    {
-        int cod_op = recibir_operacion(socket_cliente);
-        if (cod_op == -1 || cod_op == 0) {
-            log_warning(logger, "Conexión perdida. Operación recibida: %d", cod_op);
-            break;
-        }
 
-        switch (cod_op) 
-        {
-        	case SOLICITUD_LECTURA_MEMORIA: 
-        	{
-            	procesar_lectura(socket_cliente);
-            	break;
-        	}
-        	case SOLICITUD_ESCRITURA_MEMORIA: 
-        	{
-            	procesar_escritura(socket_cliente);
-            	break;
-        	}
-        	default:
-            	log_warning(logger, "Operación desconocida recibida: %d", cod_op);
-            	break;
-        }
-    }
+	while (true)
+	{
+		int cod_op = recibir_operacion(socket_cliente);
+		if (cod_op == -1 || cod_op == 0)
+		{
+			log_warning(logger, "Conexión perdida. Operación recibida: %d", cod_op);
+			break;
+		}
 
-    close(socket_cliente);
-    return NULL;
+		switch (cod_op)
+		{
+		case HANDSHAKE_CPU:
+		{
+			handshake_cpu(socket_cliente);
+			break;
+		}
+		case SOLICITUD_LECTURA_MEMORIA:
+		{
+			procesar_lectura(socket_cliente);
+			break;
+		}
+		case SOLICITUD_ESCRITURA_MEMORIA:
+		{
+			procesar_escritura(socket_cliente);
+			break;
+		}
+		default:
+			log_warning(logger, "Operación desconocida recibida: %d", cod_op);
+			break;
+		}
+	}
+
+	close(socket_cliente);
+	return NULL;
 }
 
 void esperar_conexiones(int server_fd)
@@ -169,11 +176,11 @@ void esperar_conexiones(int server_fd)
 		switch (cod_op)
 		{
 		case HANDSHAKE_CPU:
-			t_list* datos_cpu  = recibir_paquete(socket_cliente);
+			t_list *datos_cpu = recibir_paquete(socket_cliente);
 
-			int* puntero_id = list_get(datos_cpu, 0);
+			int *puntero_id = list_get(datos_cpu, 0);
 			int id = *puntero_id;
-	
+
 			log_info(logger, "## CPU %d Conectada", id);
 
 			list_destroy_and_destroy_elements(datos_cpu, free);
@@ -187,10 +194,10 @@ void esperar_conexiones(int server_fd)
 	}
 }
 
-void handshake(char *ip, char *puerto) 
+void handshake(char *ip, char *puerto)
 {
 	t_paquete *paquete = crear_paquete(HANDSHAKE_MEMORY_STICK);
-    agregar_a_paquete(paquete, &tamanio_memoria, sizeof(int));
+	agregar_a_paquete(paquete, &tamanio_memoria, sizeof(int));
 
 	int tamanio_ip = strlen(ip) + 1;
 	agregar_a_paquete(paquete, &tamanio_ip, sizeof(int));
@@ -200,6 +207,14 @@ void handshake(char *ip, char *puerto)
 	agregar_a_paquete(paquete, &tamanio_puerto, sizeof(int));
 	agregar_a_paquete(paquete, puerto, tamanio_puerto);
 
-    enviar_paquete(paquete, conexion_kernel_memory);
-    eliminar_paquete(paquete);
+	enviar_paquete(paquete, conexion_kernel_memory);
+	eliminar_paquete(paquete);
+}
+
+void handshake_cpu(int conexion)
+{
+	t_paquete *paquete_respuesta = crear_paquete(HANDSHAKE_MEMORY_STICK);
+	agregar_a_paquete(paquete_respuesta, &tamanio_memoria, sizeof(int));
+	enviar_paquete(paquete_respuesta, conexion);
+	eliminar_paquete(paquete_respuesta);
 }

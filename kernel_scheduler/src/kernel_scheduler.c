@@ -393,7 +393,11 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 			sem_post(&sem_cpus_libres);
 			break;
 		}
-			// Adentro de tu switch(cod_op) en recibir_operaciones_cpu:
+		case SEG_FAULT:
+			paquete = recibir_paquete(conexion);
+			int pid = *(int *)list_get(paquete, 0);
+			terminar_proceso(pid, id_cpu, paquete);
+			break;
 
 		case FIN_QUANTUM:
 		{
@@ -465,34 +469,7 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 	}
 	case EXIT:
 	{
-		// Usamos el paquete que recibimos por parámetro, solo lo liberamos
-		list_destroy_and_destroy_elements(paquete, free);
-
-		// Liberamos la CPU
-		t_proceso *proceso_terminado = liberar_cpu_y_obtener_proceso(id_cpu);
-
-		// 3. Avisamos que hay una CPU libre de nuevo para el PCP
-		sem_post(&sem_cpus_libres);
-
-		// 4. Lógica de EXIT
-		proceso_terminado->estado = ESTADO_EXIT;
-		log_info(logger, "## (%d) finalizó su ejecución con motivo de SUCCESS", proceso_terminado->pid);
-
-		// Faltaría avisarle al Kernel Memory que libere la memoria, etc.
-		// 6. ¡Súper Importante! Hay que avisarle a Memoria que destruya las estructuras de este PID [cite: 232]
-		t_paquete *paquete_fin = crear_paquete(FINALIZAR_PROCESO); // O el opcode que uses para esto
-		agregar_a_paquete(paquete_fin, &pid, sizeof(int));
-
-		enviar_paquete(paquete_fin, conexion_kernel_memory);
-
-		eliminar_paquete(paquete_fin);
-
-		// como se libero espacio des-suspendo procesos.
-		pthread_mutex_lock(&mutex_estado_susp_ready);
-		indice_des_suspension = 0;
-		pthread_mutex_unlock(&mutex_estado_susp_ready);
-
-		evaluar_des_suspension();
+		terminar_proceso(pid, id_cpu, paquete);
 		break;
 	}
 	case SLEEP:
@@ -1899,13 +1876,13 @@ void gestionar_fin_de_io(t_proceso *proceso)
 		// Lo mandamos a la fila de los suspendidos que quieren volver
 		pthread_mutex_lock(&mutex_estado_susp_ready);
 		list_add(estado_susp_ready, proceso);
-        
+
 		// ¡EL ARREGLO VA ACÁ! Reiniciamos el índice de búsqueda para que evalúe desde el más prioritario
 		indice_des_suspension = 0;
 		pthread_mutex_unlock(&mutex_estado_susp_ready);
 
 		// Le avisamos al sistema que hay un nuevo candidato para intentar traer a memoria
-		evaluar_des_suspension(); 
+		evaluar_des_suspension();
 	}
 	else
 	{
@@ -1967,4 +1944,36 @@ void evaluar_des_suspension()
 	enviar_paquete(paquete, conexion_kernel_memory);
 
 	eliminar_paquete(paquete);
+}
+
+void terminar_proceso(int pid, int id_cpu, t_list *paquete)
+{
+	// Usamos el paquete que recibimos por parámetro, solo lo liberamos
+	list_destroy_and_destroy_elements(paquete, free);
+
+	// Liberamos la CPU
+	t_proceso *proceso_terminado = liberar_cpu_y_obtener_proceso(id_cpu);
+
+	// 3. Avisamos que hay una CPU libre de nuevo para el PCP
+	sem_post(&sem_cpus_libres);
+
+	// 4. Lógica de EXIT
+	proceso_terminado->estado = ESTADO_EXIT;
+	log_info(logger, "## (%d) finalizó su ejecución con motivo de SUCCESS", proceso_terminado->pid);
+
+	// Faltaría avisarle al Kernel Memory que libere la memoria, etc.
+	// 6. ¡Súper Importante! Hay que avisarle a Memoria que destruya las estructuras de este PID [cite: 232]
+	t_paquete *paquete_fin = crear_paquete(FINALIZAR_PROCESO); // O el opcode que uses para esto
+	agregar_a_paquete(paquete_fin, &pid, sizeof(int));
+
+	enviar_paquete(paquete_fin, conexion_kernel_memory);
+
+	eliminar_paquete(paquete_fin);
+
+	// como se libero espacio des-suspendo procesos.
+	pthread_mutex_lock(&mutex_estado_susp_ready);
+	indice_des_suspension = 0;
+	pthread_mutex_unlock(&mutex_estado_susp_ready);
+
+	evaluar_des_suspension();
 }

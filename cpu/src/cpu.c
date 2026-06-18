@@ -152,12 +152,35 @@ void *escuchar_interrupciones(void *arg)
 	return NULL;
 }
 
-void recibir_contexto_ejecucion(t_registros *registros)
+void recibir_contexto_ejecucion(t_registros *registros_a_actualizar)
 {
 	t_list *contexto = recibir_paquete(conexion_kernel_memory);
 
+	// 1. Actualizamos los registros (Posición 0)
 	t_registros *registros_recibidos = list_get(contexto, 0);
-	*registros = *registros_recibidos;
+	*registros_a_actualizar = *registros_recibidos;
+
+	// 2. Limpiamos la tabla de segmentos vieja de la CPU para no tener Memory Leaks
+	pthread_mutex_lock(&mutex_tabla_segmentos);
+	list_clean_and_destroy_elements(tabla_segmentos_actual, destruir_segmento);
+
+	// 3. Leemos la cantidad de segmentos (Posición 1)
+	int cant_segmentos = *(int *)list_get(contexto, 1);
+
+	// 4. Extraemos cada segmento y lo guardamos en la tabla
+	for (int i = 0; i < cant_segmentos; i++)
+	{
+		// Los segmentos empiezan a partir de la posición 2 del paquete
+		t_segmento *seg_km = list_get(contexto, 2 + i);
+
+		t_segmento_cpu *nuevo_seg_cpu = malloc(sizeof(t_segmento_cpu));
+		nuevo_seg_cpu->id = seg_km->id;
+		nuevo_seg_cpu->base_fisica = seg_km->base;
+		nuevo_seg_cpu->tamanio = seg_km->limite;
+
+		list_add(tabla_segmentos_actual, nuevo_seg_cpu);
+	}
+	pthread_mutex_unlock(&mutex_tabla_segmentos);
 
 	list_destroy_and_destroy_elements(contexto, free);
 }
@@ -363,14 +386,27 @@ int obtener_socket_memory_stick(t_memory_stick *memory_stick)
 	int nuevo_socket = conectar_con_modulo(memory_stick->ip, memory_stick->puerto, config_cpu);
 	if (nuevo_socket >= 0)
 	{
-		handshake(nuevo_socket);
+		int op_code = HANDSHAKE_CPU;
+		send(nuevo_socket, &op_code, sizeof(int), 0);
 
-		memory_stick->socket = nuevo_socket;
+		int cod_op = recibir_operacion(nuevo_socket);
+		if (cod_op == HANDSHAKE_MEMORY_STICK)
+		{
+			t_list *paquete = recibir_paquete(nuevo_socket);
+			int id_ms = *(int *)list_get(paquete, 0);
+			int tamanio_ms = *(int *)list_get(paquete, 2);
 
-		pthread_mutex_lock(&mutex_conexiones_ms);
-		list_add(tabla_memory_sticks, memory_stick);
-		pthread_mutex_unlock(&mutex_conexiones_ms);
-		log_debug(logger, "Conexión establecida con Memory Stick en %s:%s", memory_stick->ip, memory_stick->puerto);
+			memory_stick->socket = nuevo_socket;
+			memory_stick->id = id_ms;
+			memory_stick->tamanio = tamanio_ms;
+
+			list_destroy_and_destroy_elements(paquete, free);
+
+			pthread_mutex_lock(&mutex_conexiones_ms);
+			list_add(tabla_memory_sticks, memory_stick);
+			pthread_mutex_unlock(&mutex_conexiones_ms);
+			log_debug(logger, "Conexión establecida con Memory Stick en %s:%s", memory_stick->ip, memory_stick->puerto);
+		}
 	}
 	else
 	{
@@ -670,7 +706,7 @@ void enviar_contexto_ejecucion(int pid)
 	log_debug(logger, "Se envío el contexto de ejecución del PID %d al Kernel Memory", pid);
 
 	int op_code = recibir_operacion(conexion_kernel_memory);
-	if( op_code == OK_ACTUALIZAR_CONTEXTO_EJECUCION)
+	if (op_code == OK_ACTUALIZAR_CONTEXTO_EJECUCION)
 	{
 		log_debug(logger, "El kernel memory actualizo el contexto de ejecucion del PID %d", pid);
 	}
@@ -850,7 +886,7 @@ void devolver_pid(int pid, op_code motivo)
 void ejecutar_ciclo_instruccion(int pid, int check_interrupcion)
 {
 	bool proceso_ejecutando = true;
-	if(check_interrupcion)
+	if (check_interrupcion)
 	{
 		op_code motivo_desalojo = etapa_check_interruption(pid);
 		if (motivo_desalojo != -1)
@@ -925,23 +961,23 @@ void ciclo_principal()
 		{
 			t_list *paquete_pid = recibir_paquete(conexion_kernel_scheduler);
 			int pid = *(int *)list_get(paquete_pid, 0);
-    		int check_interrupcion = *(int *)list_get(paquete_pid, 1);
-    		list_destroy_and_destroy_elements(paquete_pid, free);
+			int check_interrupcion = *(int *)list_get(paquete_pid, 1);
+			list_destroy_and_destroy_elements(paquete_pid, free);
 
-    		log_debug(logger, "Orden recibida: Ejecutar PID %d", pid);
+			log_debug(logger, "Orden recibida: Ejecutar PID %d", pid);
 
-    		pthread_mutex_lock(&mutex_cpu);
-    		pid_en_ejecucion = pid;
-    		interrupcion_pendiente = false;
-    		pthread_mutex_unlock(&mutex_cpu);
-    
-    		solicitar_contexto_ejecucion(pid);
+			pthread_mutex_lock(&mutex_cpu);
+			pid_en_ejecucion = pid;
+			interrupcion_pendiente = false;
+			pthread_mutex_unlock(&mutex_cpu);
 
-    		ejecutar_ciclo_instruccion(pid, check_interrupcion);
+			solicitar_contexto_ejecucion(pid);
 
-    		pthread_mutex_lock(&mutex_cpu);
-    		pid_en_ejecucion = -1;
-    		pthread_mutex_unlock(&mutex_cpu);
+			ejecutar_ciclo_instruccion(pid, check_interrupcion);
+
+			pthread_mutex_lock(&mutex_cpu);
+			pid_en_ejecucion = -1;
+			pthread_mutex_unlock(&mutex_cpu);
 		}
 		else
 		{

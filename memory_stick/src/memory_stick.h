@@ -14,3 +14,4 @@ void procesar_escritura(int conexion);
 void *atender_peticiones(void* arg);
 void esperar_conexiones(int server_fd);
 void handshake(char *ip, char *puerto);
+void handshake_cpu(int conexion);

@@ -147,3 +147,4 @@ t_mutex* buscar_mutex_por_nombre(char* nombre);
 bool mayor_prioridad(void* a, void* b);
 void evaluar_des_suspension();
 void* hilo_esperar_cpus_y_compactar(void* arg);
+void terminar_proceso(int pid, int id_cpu, t_list *paquete);
