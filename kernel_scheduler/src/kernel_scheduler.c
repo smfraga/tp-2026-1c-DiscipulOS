@@ -486,6 +486,13 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		enviar_paquete(paquete_fin, conexion_kernel_memory);
 
 		eliminar_paquete(paquete_fin);
+
+		// como se libero espacio des-suspendo procesos.
+		pthread_mutex_lock(&mutex_estado_susp_ready);
+		indice_des_suspension = 0;
+		pthread_mutex_unlock(&mutex_estado_susp_ready);
+
+		evaluar_des_suspension();
 		break;
 	}
 	case SLEEP:
@@ -1132,6 +1139,17 @@ void *escuchar_kernel_memory(void *arg)
 			{
 				log_error(logger, "Se recibió confirmación de memoria para PID %d pero no está en ninguna CPU.", pid_aprobado);
 			}
+
+			// 4. NUEVO: Si la operación fue liberar memoria, verificamos si entra algún suspendido [cite: 111]
+			if (cod_op == CONFIRMACION_MEM_FREE)
+			{
+				pthread_mutex_lock(&mutex_estado_susp_ready);
+				indice_des_suspension = 0;
+				pthread_mutex_unlock(&mutex_estado_susp_ready);
+
+				evaluar_des_suspension();
+			}
+
 			break;
 		}
 		case ERROR_MEM_ALLOC:
@@ -1290,6 +1308,20 @@ void *escuchar_kernel_memory(void *arg)
 			{
 				gestionar_fin_de_io(proc);
 			}
+			break;
+		}
+		case AUMENTO_MEMORIA:
+		{
+			t_list *paquete = recibir_paquete(conexion_kernel_memory);
+			list_destroy_and_destroy_elements(paquete, free);
+
+			log_info(logger, "Nuevo Memory Stick detectado. Evaluando procesos suspendidos...");
+
+			pthread_mutex_lock(&mutex_estado_susp_ready);
+			indice_des_suspension = 0; // Reiniciamos el marcapáginas
+			pthread_mutex_unlock(&mutex_estado_susp_ready);
+
+			evaluar_des_suspension();
 			break;
 		}
 		case -1:
@@ -1786,18 +1818,17 @@ void *hilo_cronometro_suspension(void *args)
 
 	if (sigue_bloqueado)
 	{
-
+		pthread_mutex_lock(&mutex_estado_susp_block);
 		list_remove(estado_block, index_a_remover);
-		pthread_mutex_unlock(&mutex_estado_block);
 
 		// Le cambiamos el estado y lo metemos en SUSP_BLOCK
 		proceso_encontrado->estado = SUSP_BLOCK;
 		proceso_encontrado->ticket_suspension = contador_suspensiones++;
 		log_info(logger, "## (%d) Pasa del estado BLOCK al estado SUSP_BLOCK", pid_a_suspender);
 
-		pthread_mutex_lock(&mutex_estado_susp_block);
 		list_add(estado_susp_block, proceso_encontrado);
 		pthread_mutex_unlock(&mutex_estado_susp_block);
+		pthread_mutex_unlock(&mutex_estado_block);
 
 		t_paquete *paquete_km = crear_paquete(SUSPENDER_PROCESO);
 		agregar_a_paquete(paquete_km, &pid_a_suspender, sizeof(int));
