@@ -528,8 +528,6 @@ void ejecutar_compactacion()
 	int op_code = FIN_COMPACTACION;
 	send(conexion_ks, &op_code, sizeof(int), 0);
 
-	log_debug(logger, "Compactacion finalizada");
-
 	if (compactacion_pendiente.esta_pendiente)
 	{
 		t_proceso *proceso = obtener_proceso(compactacion_pendiente.pid);
