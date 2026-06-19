@@ -108,7 +108,7 @@ void esperar_conexiones(int server_fd)
 			pthread_create(&hilo, NULL, atender_memory_stick, conexion);
 			pthread_detach(hilo);
 			break;
-			
+
 		case HANDSHAKE_SWAP:
 			conexion_swap = *conexion;
 			pthread_create(&hilo, NULL, atender_swap, NULL);
@@ -386,7 +386,7 @@ char *leer_contenido(int direccion_fisica, int tamanio_leer)
 		dir_actual += bytes_leer;
 		offset_buffer_final += bytes_leer;
 	}
-	
+
 	return buffer_final;
 }
 
@@ -559,8 +559,9 @@ bool crear_segmento_nuevo(t_list *tabla_segmentos_proceso, int id, int tamanio)
 
 		return false;
 	}
-	eliminar_hueco(hueco_libre->base, tamanio);
-	crear_segmento(tabla_segmentos_proceso, hueco_libre->base, id, tamanio);
+	int base_original = hueco_libre->base;
+	eliminar_hueco(base_original, tamanio);
+	crear_segmento(tabla_segmentos_proceso, base_original, id, tamanio);
 
 	return true;
 }
@@ -853,6 +854,7 @@ void responder_mem_free()
 		if (s->id == id_segmento)
 		{
 			list_remove(tabla_segmentos_proceso, i);
+			i--;
 			break;
 		}
 	}
@@ -865,6 +867,7 @@ void responder_mem_free()
 		if (s->id == id_segmento && s->base == base_liberar)
 		{
 			list_remove(tabla_segmentos, i);
+			i--;
 			break;
 		}
 	}
@@ -967,9 +970,9 @@ void suspender_proceso()
 					t_segmento *s = list_get(tabla_segmentos, j);
 					if (s->id == seg->id && s->base == base_liberar)
 					{
-						list_remove_and_destroy_element(tabla_segmentos, j, free);
-                        j--;
-                        break;
+						list_remove(tabla_segmentos, j);
+						j--;
+						break;
 					}
 				}
 				pthread_mutex_unlock(&mutex_memoria_fisica);
@@ -1070,6 +1073,7 @@ void des_suspender_proceso()
 		{
 			t_swap_segmento *segmento_swap = list_get(proceso->tabla_swap_segmentos, i);
 			list_destroy_and_destroy_elements(segmento_swap->bloques, free);
+			i--;
 			free(segmento_swap);
 		}
 		list_clean(proceso->tabla_swap_segmentos);
@@ -1121,6 +1125,7 @@ void liberar_segmento(t_segmento *seg_a_eliminar)
 			if (s->id == id_segmento && s->base == base_liberar)
 			{
 				list_remove(tabla_segmentos, i);
+				i--;
 				break;
 			}
 		}
@@ -1367,7 +1372,7 @@ void *atender_memory_stick(void *conexion)
 	recibir_operaciones_ms(ms);
 
 	sem_destroy(&ms->sem_escritura);
-	sem_destroy(&ms->sem_lectura);	
+	sem_destroy(&ms->sem_lectura);
 
 	return NULL;
 }
@@ -1521,8 +1526,6 @@ void recibir_operaciones_swap()
 		{
 		case ESCRITURA_EXITOSA:
 		{
-			t_list *paq_resp = recibir_paquete(conexion_swap);
-			list_destroy_and_destroy_elements(paq_resp, free);
 			sem_post(&sem_escritura_swap);
 			break;
 		}
