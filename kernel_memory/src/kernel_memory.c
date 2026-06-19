@@ -166,7 +166,7 @@ void recibir_operaciones_ks()
 			break;
 
 		case SOLICITUD_ESCRITURA_MEMORIA:
-			responder_escritura_memoria();
+			responder_escritura_memoria(conexion_ks);
 			break;
 
 		case SOLICITUD_MEM_ALLOC:
@@ -407,9 +407,9 @@ t_memory_stick *obtener_memory_stick(int direccion_fisica)
 	return ms_elegido;
 }
 
-void responder_escritura_memoria()
+void responder_escritura_memoria(int conexion)
 {
-	t_list *paquete = recibir_paquete(conexion_ks);
+	t_list *paquete = recibir_paquete(conexion);
 
 	int pid = *(int *)list_get(paquete, 0);
 	int direccion_fisica = *(int *)list_get(paquete, 1);
@@ -424,7 +424,7 @@ void responder_escritura_memoria()
 
 	t_paquete *nuevo_paquete = crear_paquete(CONFIRMACION_ESCRITURA);
 	agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
-	enviar_paquete(nuevo_paquete, conexion_ks);
+	enviar_paquete(nuevo_paquete, conexion);
 
 	eliminar_paquete(nuevo_paquete);
 	list_destroy_and_destroy_elements(paquete, free);
@@ -881,12 +881,14 @@ void responder_mem_free()
 
 void suspender_proceso()
 {
+
 	t_list *paquete = recibir_paquete(conexion_ks);
 	int pid = *(int *)list_get(paquete, 0);
 
 	t_proceso *proceso = obtener_proceso(pid);
 	if (proceso != NULL)
 	{
+
 		t_list *tabla_segmentos_proceso = proceso->contexto.segmentos;
 
 		for (int i = 0; i < list_size(tabla_segmentos_proceso); i++)
@@ -895,6 +897,7 @@ void suspender_proceso()
 
 			if (!seg->esta_en_swap)
 			{
+
 				int cant_bloques_necesarios = seg->limite / tamanio_bloque_swap;
 				if (seg->limite % tamanio_bloque_swap != 0)
 					cant_bloques_necesarios++;
@@ -1215,6 +1218,10 @@ void recibir_operaciones_cpu(int conexion)
 
 		case SOLICITUD_INSTRUCCION:
 			responder_instruccion(conexion);
+			break;
+
+		case SOLICITUD_ESCRITURA_MEMORIA:
+			responder_escritura_memoria(conexion);
 			break;
 
 		default:
