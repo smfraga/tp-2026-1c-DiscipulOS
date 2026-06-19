@@ -334,6 +334,8 @@ void responder_lectura_memoria()
 
 char *leer_contenido(int direccion_fisica, int tamanio_leer)
 {
+	log_debug(logger, "Leyendo contenido de dir. fisica: %d y tamanio: %d", direccion_fisica, tamanio_leer);
+
 	char *buffer_final = malloc(tamanio_leer);
 	int bytes_restantes_leer = tamanio_leer;
 	int dir_actual = direccion_fisica;
@@ -344,6 +346,7 @@ char *leer_contenido(int direccion_fisica, int tamanio_leer)
 		t_memory_stick *ms_elegido = obtener_memory_stick(dir_actual);
 		if (ms_elegido == NULL)
 		{
+			log_error(logger, "No se encontro ningun memory stick con la dir. fisica: %d", dir_actual);
 			free(buffer_final);
 			return NULL;
 		}
@@ -389,8 +392,6 @@ char *leer_contenido(int direccion_fisica, int tamanio_leer)
 
 t_memory_stick *obtener_memory_stick(int direccion_fisica)
 {
-	t_memory_stick *ms_elegido = NULL;
-
 	// Buscamos el MS que contenga la dirección física
 	for (int i = 0; i < list_size(lista_memory_sticks); i++)
 	{
@@ -399,12 +400,11 @@ t_memory_stick *obtener_memory_stick(int direccion_fisica)
 		if (direccion_fisica >= ms->direccion_fisica &&
 			direccion_fisica < (ms->direccion_fisica + ms->tamanio))
 		{
-			ms_elegido = ms;
-			break;
+			return ms;
 		}
 	}
 
-	return ms_elegido;
+	return NULL;
 }
 
 void responder_escritura_memoria(int conexion)
@@ -475,6 +475,8 @@ void escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos)
 
 void responder_mem_alloc()
 {
+	log_debug(logger, "Resolviendo MEM_ALLOC");
+
 	t_list *paquete = recibir_paquete(conexion_ks);
 	int pid = *(int *)list_get(paquete, 0);
 	int id = *(int *)list_get(paquete, 1);
@@ -486,7 +488,7 @@ void responder_mem_alloc()
 		agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
 		enviar_paquete(nuevo_paquete, conexion_ks);
 
-		log_error(logger, "El proceso %d no tiene espacio para el segmento %d", pid, id);
+		log_warning(logger, "El proceso %d no tiene espacio para el segmento %d", pid, id);
 
 		eliminar_paquete(nuevo_paquete);
 		list_destroy_and_destroy_elements(paquete, free);
@@ -523,9 +525,8 @@ void ejecutar_compactacion()
 	compactar();
 
 	// Avisamos que finalizó la compactación
-	t_paquete *nuevo_paquete = crear_paquete(FIN_COMPACTACION);
-	enviar_paquete(nuevo_paquete, conexion_ks);
-	eliminar_paquete(nuevo_paquete);
+	int op_code = FIN_COMPACTACION;
+	send(conexion_ks, &op_code, sizeof(int), 0);
 
 	if (compactacion_pendiente.esta_pendiente)
 	{
@@ -550,10 +551,11 @@ bool crear_segmento_nuevo(t_list *tabla_segmentos_proceso, int id, int tamanio)
 	t_hueco *hueco_libre = obtener_hueco_libre(tamanio);
 	if (hueco_libre == NULL)
 	{
+		log_debug(logger, "Es necesario compactar");
+
 		// Avisamos que se va a compactar
-		t_paquete *paquete = crear_paquete(PETICION_COMPACTACION);
-		enviar_paquete(paquete, conexion_ks);
-		eliminar_paquete(paquete);
+		int op_code = PETICION_COMPACTACION;
+		send(conexion_ks, &op_code, sizeof(int), 0);
 
 		return false;
 	}
@@ -1369,9 +1371,10 @@ void *atender_memory_stick(void *conexion)
 
 void notificar_aumento_memoria()
 {
-	t_paquete *paquete = crear_paquete(AUMENTO_MEMORIA);
-	enviar_paquete(paquete, conexion_ks);
-	eliminar_paquete(paquete);
+	log_debug(logger, "Se ha conectado una memory stick nueva");
+
+	int op_code = AUMENTO_MEMORIA;
+	send(conexion_ks, &op_code, sizeof(int), 0);
 }
 
 void actualizar_hueco(int base_nuevo_ms, int tamanio_nuevo_ms)
@@ -1461,9 +1464,8 @@ void recibir_operaciones_ms(t_memory_stick *ms)
 
 void notificar_memoria_corrupta()
 {
-	t_paquete *paquete = crear_paquete(MEMORIA_CORRUPTA);
-	enviar_paquete(paquete, conexion_ks);
-	eliminar_paquete(paquete);
+	int op_code = MEMORIA_CORRUPTA;
+	send(conexion_ks, &op_code, sizeof(int), 0);
 }
 
 int obtener_tamanio_total_ms()
