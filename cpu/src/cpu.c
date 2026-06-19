@@ -605,12 +605,9 @@ bool mmu_escribir_memoria(int direccion_logica, int tamanio_a_escribir, void *co
 	enviar_paquete(paquete_nuevo, conexion_kernel_memory);
 
 	int op_code = recibir_operacion(conexion_kernel_memory);
-	log_error(logger, "op_code %d", op_code);
 	t_list *paquete_recibido = recibir_paquete(conexion_kernel_memory);
 	int pid = *(int*)list_get(paquete_recibido, 0);
-	log_error(logger, "pid %d", pid);
 
-	log_error(logger, "pid ejecutando %d", pid_en_ejecucion);
 	if (op_code != CONFIRMACION_ESCRITURA || pid != pid_en_ejecucion)
 	{
 		log_error(logger, "No se pudo escribir en memoria");

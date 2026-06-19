@@ -1289,8 +1289,6 @@ void *escuchar_kernel_memory(void *arg)
 		}
 		case AUMENTO_MEMORIA:
 		{
-			t_list *paquete = recibir_paquete(conexion_kernel_memory);
-			list_destroy_and_destroy_elements(paquete, free);
 
 			log_info(logger, "Nuevo Memory Stick detectado. Evaluando procesos suspendidos...");
 

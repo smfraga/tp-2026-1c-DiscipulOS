@@ -528,6 +528,8 @@ void ejecutar_compactacion()
 	int op_code = FIN_COMPACTACION;
 	send(conexion_ks, &op_code, sizeof(int), 0);
 
+	log_debug(logger, "Compactacion finalizada");
+
 	if (compactacion_pendiente.esta_pendiente)
 	{
 		t_proceso *proceso = obtener_proceso(compactacion_pendiente.pid);
@@ -967,8 +969,9 @@ void suspender_proceso()
 					t_segmento *s = list_get(tabla_segmentos, j);
 					if (s->id == seg->id && s->base == base_liberar)
 					{
-						list_remove(tabla_segmentos, j);
-						break;
+						list_remove_and_destroy_element(tabla_segmentos, j, free);
+                        j--;
+                        break;
 					}
 				}
 				pthread_mutex_unlock(&mutex_memoria_fisica);
@@ -982,6 +985,8 @@ void suspender_proceso()
 
 		proceso->esta_en_swap = true;
 	}
+
+	log_debug(logger, "Proceso de pid: %d suspendido", pid);
 
 	list_destroy_and_destroy_elements(paquete, free);
 }
