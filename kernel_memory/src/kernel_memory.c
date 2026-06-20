@@ -449,7 +449,9 @@ void responder_escritura_memoria(int conexion)
 	log_info(logger, "## PID: %d - Escritura - Dir. Física: %d - Tamaño: %d", pid, direccion_fisica, tamanio);
 
 	t_paquete *nuevo_paquete = crear_paquete(CONFIRMACION_ESCRITURA);
+	bool escritura_ok = true;
 	agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
+	agregar_a_paquete(nuevo_paquete, &escritura_ok, sizeof(bool));
 	enviar_paquete(nuevo_paquete, conexion);
 
 	eliminar_paquete(nuevo_paquete);

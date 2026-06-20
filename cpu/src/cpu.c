@@ -806,7 +806,21 @@ void enviar_syscall(int pid, cod_instruccion syscall, char **instruccion_parsead
 	{
 		int direccion_logica = (int)leer_registro(instruccion_parseada[1]);
 		int tamanio_io = (int)leer_registro(instruccion_parseada[2]);
-		agregar_a_paquete(paquete, &direccion_logica, sizeof(int));
+
+		int num_segmento = direccion_logica / (int)tamanio_maximo_segmento;
+		int desplazamiento_segmento = direccion_logica % (int)tamanio_maximo_segmento;
+		t_segmento_cpu *segmento = buscar_segmento(num_segmento);
+		
+		int direccion_fisica = -1;
+		if (segmento != NULL) {
+			direccion_fisica = segmento->base_fisica + desplazamiento_segmento;
+		} else {
+			log_error(logger, "Segmento no encontrado para STDIN/STDOUT");
+			// You could handle SEG_FAULT here if required
+			direccion_fisica = direccion_logica; // Fallback so it doesn't crash here
+		}
+
+		agregar_a_paquete(paquete, &direccion_fisica, sizeof(int));
 		agregar_a_paquete(paquete, &tamanio_io, sizeof(int));
 		break;
 	}
