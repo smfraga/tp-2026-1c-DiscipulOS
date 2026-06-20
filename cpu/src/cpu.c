@@ -501,53 +501,6 @@ int obtener_tamanio_registro(char *nombre_registro)
 	return 4; // EAX, EBX, ECX, EDX, SI, DI, PC
 }
 
-void *pedir_lectura_memory_stick(int socket_ms, int direccion_fisica, int tamanio)
-{
-	t_paquete *paquete = crear_paquete(SOLICITUD_LECTURA_MEMORIA);
-	agregar_a_paquete(paquete, &direccion_fisica, sizeof(int));
-	agregar_a_paquete(paquete, &tamanio, sizeof(int));
-	enviar_paquete(paquete, socket_ms);
-	eliminar_paquete(paquete);
-
-	int cod_op = recibir_operacion(socket_ms);
-	if (cod_op == CONFIRMACION_LECTURA)
-	{
-		t_list *paquete_recibido = recibir_paquete(socket_ms);
-		int tamanio_recibido = *(int *)list_get(paquete_recibido, 0);
-		char *contenido = malloc(tamanio_recibido);
-		memcpy(contenido, list_get(paquete_recibido, 1), tamanio_recibido);
-		log_debug(logger, "Lectura de Memory Stick exitosa. Dirección física: %d, Tamaño: %d", direccion_fisica, tamanio_recibido);
-		list_destroy_and_destroy_elements(paquete_recibido, free);
-		return contenido;
-	}
-	else
-	{
-		log_error(logger, "Error al recibir respuesta de lectura de Memory Stick.");
-		return NULL;
-	}
-}
-
-bool pedir_escritura_memory_stick(int socket_ms, int direccion_fisica, int tamanio, void *contenido)
-{
-	t_paquete *paquete = crear_paquete(SOLICITUD_ESCRITURA_MEMORIA);
-	agregar_a_paquete(paquete, &direccion_fisica, sizeof(int));
-	agregar_a_paquete(paquete, &tamanio, sizeof(int));
-	agregar_a_paquete(paquete, contenido, tamanio);
-	enviar_paquete(paquete, socket_ms);
-	eliminar_paquete(paquete);
-
-	int cod_op = recibir_operacion(socket_ms);
-	if (cod_op == CONFIRMACION_ESCRITURA)
-	{
-		log_debug(logger, "Escritura en Memory Stick exitosa. Dirección física: %d, Tamaño: %d", direccion_fisica, tamanio);
-		return true;
-	}
-	else
-	{
-		log_error(logger, "Error al recibir respuesta de escritura de Memory Stick.");
-		return false;
-	}
-}
 
 t_segmento_cpu *buscar_segmento(int num_segmento)
 {

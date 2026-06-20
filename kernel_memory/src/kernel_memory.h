@@ -43,7 +43,7 @@ typedef struct {
 
 /*---------------------------------------------------MAIN-------------------------------------------------------------*/
 int main(int argc, char *argv[]);
-void esperar_conexiones(int server_fd);
+void esperar_conexiones(int server_fd, int server_nuevos_memory_sticks_fd);
 
 /*---------------------------------------------------KERNEL SCHEDULER-------------------------------------------------------------*/
 void *atender_kernel_scheduler(void *arg);
@@ -99,7 +99,6 @@ void notificar_aumento_memoria();
 void notificar_nuevo_memory_stick(t_memory_stick *ms);
 void actualizar_hueco(int base_nuevo_ms, int tamanio_nuevo_ms);
 int obtener_direccion_fisica();
-void recibir_operaciones_ms(t_memory_stick *ms);
 void notificar_memoria_corrupta();
 int obtener_tamanio_total_ms();
 

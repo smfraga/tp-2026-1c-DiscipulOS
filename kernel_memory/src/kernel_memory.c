@@ -67,8 +67,7 @@ int main(int argc, char *argv[])
 	int server_fd = iniciar_servidor(puerto);
 	int server_nuevos_memory_sticks_fd = iniciar_servidor(puerto_nuevos_memory_sticks);
 
-	esperar_conexiones(server_fd);
-	esperar_conexiones(server_nuevos_memory_sticks_fd);
+	esperar_conexiones(server_fd, server_nuevos_memory_sticks_fd);
 
 	log_destroy(logger);
 	config_destroy(config);
@@ -95,7 +94,7 @@ int main(int argc, char *argv[])
 	return 0;
 }
 
-void esperar_conexiones(int server_fd)
+void esperar_conexiones(int server_fd, int server_nuevos_memory_sticks_fd)
 {
 	while (1)
 	{
@@ -110,12 +109,30 @@ void esperar_conexiones(int server_fd)
 		switch (cod_op)
 		{
 		case HANDSHAKE_CPU:
+		{
+			int *conexion_ms_cpu = malloc(sizeof(int));
+			*conexion_ms_cpu = accept(server_nuevos_memory_sticks_fd, NULL, NULL);
+			int cod_op_ms = recibir_operacion(*conexion_ms_cpu);
+			if (cod_op_ms != HANDSHAKE_CPU)
+			{
+				log_error(logger, "No se recibio handshake en el canal de nuevos memory sticks");
+				close(*conexion_ms_cpu);
+				free(conexion_ms_cpu);
+				return;
+			}
+			
+			t_list *paquete_recibido = recibir_paquete(*conexion_ms_cpu);
+			list_destroy_and_destroy_elements(paquete_recibido, free);
+
 			pthread_mutex_lock(&mutex_lista_cpus_conectadas);
-    		list_add(lista_cpus_conectadas, (void *)(intptr_t)conexion);
-    		pthread_mutex_unlock(&mutex_lista_cpus_conectadas);
+			list_add(lista_cpus_conectadas, (void *)(intptr_t)*conexion_ms_cpu);
+			pthread_mutex_unlock(&mutex_lista_cpus_conectadas);
+			free(conexion_ms_cpu);
+
 			pthread_create(&hilo, NULL, atender_cpu, conexion);
 			pthread_detach(hilo);
 			break;
+		}
 
 		case HANDSHAKE_MEMORY_STICK:
 			pthread_create(&hilo, NULL, atender_memory_stick, conexion);
@@ -382,16 +399,12 @@ char *leer_contenido(int direccion_fisica, int tamanio_leer)
 
 		pthread_mutex_lock(&ms_elegido->mutex_ms);
 
-		// Se envia la solicitud de lectura al ms
-		t_paquete *paquete = crear_paquete(SOLICITUD_LECTURA_MEMORIA);
-		agregar_a_paquete(paquete, &dir_local, sizeof(int));
-		agregar_a_paquete(paquete, &bytes_leer, sizeof(int));
-		enviar_paquete(paquete, ms_elegido->conexion);
-		eliminar_paquete(paquete);
-
-		// Se espera a la respuesta y se guarda en el buffer final
-		sem_wait(&ms_elegido->sem_lectura);
-		memcpy(buffer_final + offset_buffer_final, ms_elegido->buffer_lectura, bytes_leer);
+		void *contenido = pedir_lectura_memory_stick(ms_elegido->conexion, dir_local, bytes_leer);
+		if (contenido != NULL)
+		{
+			memcpy(buffer_final + offset_buffer_final, contenido, bytes_leer);
+			free(contenido);
+		}
 
 		pthread_mutex_unlock(&ms_elegido->mutex_ms);
 
@@ -469,16 +482,9 @@ void escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos)
 			bytes_escribir = bytes_restantes_ms;
 		}
 
-		// Se envia la solicitud de escritura al ms
-		t_paquete *paquete = crear_paquete(SOLICITUD_ESCRITURA_MEMORIA);
-		agregar_a_paquete(paquete, &dir_local, sizeof(int));
-		agregar_a_paquete(paquete, &bytes_escribir, sizeof(int));
-		agregar_a_paquete(paquete, datos + offset_buffer_origen, bytes_escribir);
-		enviar_paquete(paquete, ms_elegido->conexion);
-		eliminar_paquete(paquete);
-
-		// Se espera la confirmacion de la escritura
-		sem_wait(&ms_elegido->sem_escritura);
+		pthread_mutex_lock(&ms_elegido->mutex_ms);
+		pedir_escritura_memory_stick(ms_elegido->conexion, dir_local, bytes_escribir, datos + offset_buffer_origen);
+		pthread_mutex_unlock(&ms_elegido->mutex_ms);
 
 		bytes_restantes_escribir -= bytes_escribir;
 		dir_actual += bytes_escribir;
@@ -1385,8 +1391,6 @@ void *atender_memory_stick(void *conexion)
 	ms->buffer_lectura = NULL;
 
 	pthread_mutex_init(&ms->mutex_ms, NULL);
-	sem_init(&ms->sem_lectura, 0, 0);
-	sem_init(&ms->sem_escritura, 0, 0);
 
 	pthread_mutex_lock(&mutex_memoria_fisica);
 
@@ -1407,13 +1411,6 @@ void *atender_memory_stick(void *conexion)
 	list_destroy_and_destroy_elements(datos_memory_stick, free);
 	free(conexion);
 
-	recibir_operaciones_ms(ms);
-
-	sem_destroy(&ms->sem_escritura);
-	sem_destroy(&ms->sem_lectura);
-
-	free(ms->ip);
-	free(ms->puerto);
 	return NULL;
 }
 
@@ -1430,6 +1427,7 @@ void notificar_nuevo_memory_stick(t_memory_stick *ms)
 	t_paquete *paquete = crear_paquete(NUEVO_MEMORY_STICK);
 	agregar_a_paquete(paquete, &ms->id, sizeof(int));
 	agregar_a_paquete(paquete, &ms->direccion_fisica, sizeof(int));
+	agregar_a_paquete(paquete, &ms->tamanio, sizeof(int));
 	agregar_a_paquete(paquete, ms->ip, strlen(ms->ip) + 1);
 	agregar_a_paquete(paquete, ms->puerto, strlen(ms->puerto) + 1);
 	
@@ -1479,55 +1477,6 @@ int obtener_direccion_fisica()
 	{
 		t_memory_stick *ultimo_memory_stick = list_get(lista_memory_sticks, list_size(lista_memory_sticks) - 1);
 		return ultimo_memory_stick->direccion_fisica + ultimo_memory_stick->tamanio;
-	}
-}
-
-void recibir_operaciones_ms(t_memory_stick *ms)
-{
-	while (1)
-	{
-		int cod_op = recibir_operacion(ms->conexion);
-
-		switch (cod_op)
-		{
-		case CONFIRMACION_LECTURA:
-		{
-			t_list *paq_resp = recibir_paquete(ms->conexion);
-			char *contenido = (char *)list_get(paq_resp, 0);
-			int tamanio_leido = *(int *)list_get(paq_resp, 1);
-
-			ms->buffer_lectura = realloc(ms->buffer_lectura, tamanio_leido);
-
-			memcpy(ms->buffer_lectura, contenido, tamanio_leido);
-			sem_post(&ms->sem_lectura);
-
-			list_destroy_and_destroy_elements(paq_resp, free);
-			break;
-		}
-
-		case CONFIRMACION_ESCRITURA:
-			sem_post(&ms->sem_escritura);
-			break;
-
-		default:
-			log_error(logger, "MS se ha desconectado");
-
-			notificar_memoria_corrupta();
-
-			close(ms->conexion);
-
-			pthread_mutex_lock(&mutex_memoria_fisica);
-
-			free(ms->ip);
-			free(ms->puerto);
-			free(ms->buffer_lectura);
-			list_remove_element(lista_memory_sticks, ms);
-			free(ms);
-
-			pthread_mutex_unlock(&mutex_memoria_fisica);
-
-			return;
-		}
 	}
 }
 
