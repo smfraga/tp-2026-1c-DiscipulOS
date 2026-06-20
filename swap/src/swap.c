@@ -105,9 +105,8 @@ void escribir_bloque(int conexion)
     }
     log_debug(logger, "## Bloque %d escrito correctamente", *num_bloque);
 
-    t_paquete *respuesta = crear_paquete(ESCRITURA_EXITOSA);
-    enviar_paquete(respuesta, conexion);
-    eliminar_paquete(respuesta);
+    int op_code = ESCRITURA_EXITOSA;
+    send(conexion, &op_code, sizeof(int), 0);
 
     list_destroy_and_destroy_elements(paquete, free);
     fclose(file);
