@@ -259,6 +259,7 @@ void *atender_cpu(void *args)
 	cpu->conexion_int = conex_int; // Guardamos el puerto para futuras interrupciones
 	cpu->id = id;
 	cpu->ocupada = false;
+	cpu->esperando_respuesta_memoria = false;
 	cpu->proceso_actual = NULL;
 
 	log_info(logger, "## CPU %d Conectada (Dispatch: %d, Interrupt: %d)", id, conex_cpu, conex_int);
@@ -757,7 +758,16 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 
 		log_info(logger, "## (%d) - Solicitó syscall: MEM_ALLOC", pid);
 
-		// Retención de CPU: No liberamos ni avisamos al PCP.
+		pthread_mutex_lock(&mutex_lista_cpu);
+		for (int i = 0; i < list_size(lista_conexiones_cpu); i++) {
+			conexion_cpu *cpu = list_get(lista_conexiones_cpu, i);
+			if (cpu->id == id_cpu) {
+				cpu->esperando_respuesta_memoria = true;
+				break;
+			}
+		}
+		pthread_mutex_unlock(&mutex_lista_cpu);
+
 		t_paquete *paquete_km = crear_paquete(SOLICITUD_MEM_ALLOC);
 		agregar_a_paquete(paquete_km, &pid, sizeof(int));
 		agregar_a_paquete(paquete_km, &id_segmento, sizeof(int));
@@ -776,6 +786,16 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 
 		log_info(logger, "## (%d) - Solicitó syscall: MEM_FREE", pid);
 
+		pthread_mutex_lock(&mutex_lista_cpu);
+		for (int i = 0; i < list_size(lista_conexiones_cpu); i++) {
+			conexion_cpu *cpu = list_get(lista_conexiones_cpu, i);
+			if (cpu->id == id_cpu) {
+				cpu->esperando_respuesta_memoria = true;
+				break;
+			}
+		}
+		pthread_mutex_unlock(&mutex_lista_cpu);
+
 		t_paquete *paquete_km = crear_paquete(SOLICITUD_MEM_FREE);
 		agregar_a_paquete(paquete_km, &pid, sizeof(int));
 		agregar_a_paquete(paquete_km, &id_segmento, sizeof(int));
@@ -785,7 +805,7 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		eliminar_paquete(paquete_km);
 		break;
 	}
-	case PROCESO_DESALOJADO:
+	case DESALOJO_POR_COMPACTACION:
 	{
 		// 1. Limpiamos el socket recibiendo el paquete (CPU te manda el PID adentro)
 		paquete = recibir_paquete(conexion);
@@ -915,10 +935,9 @@ void *escuchar_kernel_memory(void *arg)
 			log_info(logger, "Compactación solicitada por Kernel Memory. Iniciando protocolo de desalojo...");
 			compactacion_en_curso = true; // Frenamos al PCP para que no mande procesos nuevos
 
-			// Le damos el OK a Kernel Memory inmediatamente enviando solo el int crudo
-			int op_code = EJECUTAR_COMPACTACION;
-			send(conexion_kernel_memory, &op_code, sizeof(int), 0);
-
+			pthread_t hilo_comp;
+			pthread_create(&hilo_comp, NULL, hilo_esperar_cpus_y_compactar, NULL);
+			pthread_detach(hilo_comp);
 			break;
 		}
 
@@ -1116,6 +1135,18 @@ void *escuchar_kernel_memory(void *arg)
 			if (conexion_cpu_retenida != -1)
 			{
 				log_info(logger, "Syscall de memoria (Alloc/Free) finalizada para PID %d. Reanudando ejecución...", pid_aprobado);
+				pthread_mutex_lock(&mutex_lista_cpu);
+				for (int i = 0; i < list_size(lista_conexiones_cpu); i++)
+				{
+					conexion_cpu *cpu = list_get(lista_conexiones_cpu, i);
+					if (cpu->conexion == conexion_cpu_retenida) 
+					{
+						cpu->esperando_respuesta_memoria = false;
+						break;
+					}
+				}
+				pthread_mutex_unlock(&mutex_lista_cpu);
+
 				t_paquete *paquete_ejecutar = crear_paquete(EJECUTAR_PROCESO);
 				int chequea_interrupcion = 1;
 
@@ -1168,6 +1199,17 @@ void *escuchar_kernel_memory(void *arg)
 
 			if (id_cpu_retenida != -1)
 			{
+				pthread_mutex_lock(&mutex_lista_cpu);
+				for (int i = 0; i < list_size(lista_conexiones_cpu); i++) 
+				{
+					conexion_cpu *cpu = list_get(lista_conexiones_cpu, i);
+					if (cpu->id == id_cpu_retenida) 
+					{
+						cpu->esperando_respuesta_memoria = false;
+						break;
+					}
+				}
+				pthread_mutex_unlock(&mutex_lista_cpu);
 				// 3. Desvinculamos el proceso de la CPU usando tu función segura
 				proceso_a_finalizar = liberar_cpu_y_obtener_proceso(id_cpu_retenida);
 
@@ -1328,31 +1370,50 @@ void *escuchar_kernel_memory(void *arg)
 
 void *hilo_esperar_cpus_y_compactar(void *arg)
 {
-	// Obtenemos el total de CPUs conectadas de forma segura
 	pthread_mutex_lock(&mutex_lista_cpu);
-	int total_cpus = list_size(lista_conexiones_cpu);
+	for (int i = 0; i < list_size(lista_conexiones_cpu); i++)
+	{
+		conexion_cpu *cpu = list_get(lista_conexiones_cpu, i);
+		
+		// Si está ocupada pero NO está retenida por Syscall, significa que está ejecutando código
+		if (cpu->ocupada && cpu->proceso_actual != NULL && !cpu->esperando_respuesta_memoria)
+		{
+			t_paquete *paquete_int = crear_paquete(INTERRUPCION);
+			agregar_a_paquete(paquete_int, &(cpu->proceso_actual->pid), sizeof(int));
+			op_code motivo = DESALOJO_COMPACTACION;
+			agregar_a_paquete(paquete_int, &motivo, sizeof(op_code));
+			
+			enviar_paquete(paquete_int, cpu->conexion_int); 
+			eliminar_paquete(paquete_int);
+		}
+	}
 	pthread_mutex_unlock(&mutex_lista_cpu);
 
-	int cpus_libres_actuales;
-
-	// Esperamos activamente hasta que todas las CPUs devuelvan el semáforo
-	do
+	// 2. Espera activa segura: verificamos que ninguna CPU quede ejecutando código
+	bool todas_seguras = false;
+	while (!todas_seguras)
 	{
-		sem_getvalue(&sem_cpus_libres, &cpus_libres_actuales);
-		if (cpus_libres_actuales < total_cpus)
+		todas_seguras = true;
+		pthread_mutex_lock(&mutex_lista_cpu);
+		for (int i = 0; i < list_size(lista_conexiones_cpu); i++)
 		{
-			usleep(10000); // 10ms de espera para no saturar el procesador
+			conexion_cpu *cpu = list_get(lista_conexiones_cpu, i);
+			
+			// Si hay alguna CPU ocupada que NO está retenida, seguimos esperando
+			if (cpu->ocupada && !cpu->esperando_respuesta_memoria)
+			{
+				todas_seguras = false;
+				break;
+			}
 		}
-	} while (cpus_libres_actuales < total_cpus);
+		pthread_mutex_unlock(&mutex_lista_cpu);
 
-	log_info(logger, "Todas las CPUs vaciadas. Dando luz verde a Kernel Memory para compactar.");
+	}
 
-	// Le damos el OK a Kernel Memory
-	t_paquete *paquete_ok = crear_paquete(EJECUTAR_COMPACTACION);
+	log_info(logger, "Todas las CPUs evacuadas y/o retenidas de forma segura. Dando luz verde a Kernel Memory para compactar.");
 
-	enviar_paquete(paquete_ok, conexion_kernel_memory);
-
-	eliminar_paquete(paquete_ok);
+	int op_code = EJECUTAR_COMPACTACION;
+	send(conexion_kernel_memory, &op_code, sizeof(int), 0);
 
 	return NULL;
 }

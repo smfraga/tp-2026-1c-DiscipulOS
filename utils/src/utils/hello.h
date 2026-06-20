@@ -130,7 +130,7 @@ typedef enum
     INIT_PROC,
     EXIT,
     ERROR,
-    PROCESO_DESALOJADO,
+    DESALOJO_POR_COMPACTACION,
     SEG_FAULT
 } cod_instruccion;
 

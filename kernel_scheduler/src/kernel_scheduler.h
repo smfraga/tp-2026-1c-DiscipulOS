@@ -98,6 +98,7 @@ typedef struct
     int conexion_int;
     int id;
     bool ocupada;
+    bool esperando_respuesta_memoria;
     t_proceso *proceso_actual;
 } conexion_cpu;
 
