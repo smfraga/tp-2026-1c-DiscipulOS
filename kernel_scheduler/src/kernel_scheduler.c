@@ -908,59 +908,73 @@ void *escuchar_kernel_memory(void *arg)
 			exit(EXIT_FAILURE);
 			break;
 		}
+
+		// Codigo nuevo
 		case PETICION_COMPACTACION:
 		{
 			log_info(logger, "Compactación solicitada por Kernel Memory. Iniciando protocolo de desalojo...");
-			compactacion_en_curso = true; // Frenamos al PCP
+			compactacion_en_curso = true; // Frenamos al PCP para que no mande procesos nuevos
 
-			// 1. Mandamos el paquete de interrupción a todas las CPUs ocupadas
-			pthread_mutex_lock(&mutex_lista_cpu);
-			for (int i = 0; i < list_size(lista_conexiones_cpu); i++)
-			{
-				conexion_cpu *cpu = list_get(lista_conexiones_cpu, i);
-				if (cpu->ocupada && cpu->proceso_actual != NULL)
-				{
-					t_paquete *paquete_int = crear_paquete(INTERRUPCION);
-
-					// Orden que espera tu CPU: [PID] -> [MOTIVO]
-					agregar_a_paquete(paquete_int, &(cpu->proceso_actual->pid), sizeof(int));
-
-					op_code motivo = DESALOJO_COMPACTACION;
-					agregar_a_paquete(paquete_int, &motivo, sizeof(op_code));
-
-					enviar_paquete(paquete_int, cpu->conexion_int); // Asumo que guardás el socket de interrupciones acá
-					eliminar_paquete(paquete_int);
-				}
-			}
-			pthread_mutex_unlock(&mutex_lista_cpu);
-
-			// 2. Esperamos a que todas las CPUs se vacíen
-			/*int total_cpus = list_size(lista_conexiones_cpu);
-			int cpus_libres_actuales;
-			do
-			{
-				sem_getvalue(&sem_cpus_libres, &cpus_libres_actuales);
-				if (cpus_libres_actuales < total_cpus)
-				{
-					usleep(10000);
-				}
-			} while (cpus_libres_actuales < total_cpus);
-
-			log_info(logger, "Todas las CPUs vaciadas. Dando luz verde a Kernel Memory para compactar.");
-
-			// 3. Le damos el OK a Kernel Memory para que proceda
-			t_paquete *paquete_ok = crear_paquete(EJECUTAR_COMPACTACION);
-			enviar_paquete(paquete_ok, conexion_kernel_memory);
-			eliminar_paquete(paquete_ok);
-			*/
-
-			// 2 y 3. Delegamos la espera de CPUs y el envío del OK a un hilo independiente
-			pthread_t hilo_comp;
-			pthread_create(&hilo_comp, NULL, hilo_esperar_cpus_y_compactar, NULL);
-			pthread_detach(hilo_comp);
+			// Le damos el OK a Kernel Memory inmediatamente enviando solo el int crudo
+			int op_code = EJECUTAR_COMPACTACION;
+			send(conexion_kernel_memory, &op_code, sizeof(int), 0);
 
 			break;
 		}
+
+		// case PETICION_COMPACTACION:
+		// {
+		// 	log_info(logger, "Compactación solicitada por Kernel Memory. Iniciando protocolo de desalojo...");
+		// 	compactacion_en_curso = true; // Frenamos al PCP
+
+		// 	// 1. Mandamos el paquete de interrupción a todas las CPUs ocupadas
+		// 	pthread_mutex_lock(&mutex_lista_cpu);
+		// 	for (int i = 0; i < list_size(lista_conexiones_cpu); i++)
+		// 	{
+		// 		conexion_cpu *cpu = list_get(lista_conexiones_cpu, i);
+		// 		if (cpu->ocupada && cpu->proceso_actual != NULL)
+		// 		{
+		// 			t_paquete *paquete_int = crear_paquete(INTERRUPCION);
+
+		// 			// Orden que espera tu CPU: [PID] -> [MOTIVO]
+		// 			agregar_a_paquete(paquete_int, &(cpu->proceso_actual->pid), sizeof(int));
+
+		// 			op_code motivo = DESALOJO_COMPACTACION;
+		// 			agregar_a_paquete(paquete_int, &motivo, sizeof(op_code));
+
+		// 			enviar_paquete(paquete_int, cpu->conexion_int); // Asumo que guardás el socket de interrupciones acá
+		// 			eliminar_paquete(paquete_int);
+		// 		}
+		// 	}
+		// 	pthread_mutex_unlock(&mutex_lista_cpu);
+
+		// 	// 2. Esperamos a que todas las CPUs se vacíen
+		// 	/*int total_cpus = list_size(lista_conexiones_cpu);
+		// 	int cpus_libres_actuales;
+		// 	do
+		// 	{
+		// 		sem_getvalue(&sem_cpus_libres, &cpus_libres_actuales);
+		// 		if (cpus_libres_actuales < total_cpus)
+		// 		{
+		// 			usleep(10000);
+		// 		}
+		// 	} while (cpus_libres_actuales < total_cpus);
+
+		// 	log_info(logger, "Todas las CPUs vaciadas. Dando luz verde a Kernel Memory para compactar.");
+
+		// 	// 3. Le damos el OK a Kernel Memory para que proceda
+		// 	t_paquete *paquete_ok = crear_paquete(EJECUTAR_COMPACTACION);
+		// 	enviar_paquete(paquete_ok, conexion_kernel_memory);
+		// 	eliminar_paquete(paquete_ok);
+		// 	*/
+
+		// 	// 2 y 3. Delegamos la espera de CPUs y el envío del OK a un hilo independiente
+		// 	pthread_t hilo_comp;
+		// 	pthread_create(&hilo_comp, NULL, hilo_esperar_cpus_y_compactar, NULL);
+		// 	pthread_detach(hilo_comp);
+
+		// 	break;
+		// }
 
 		case FIN_COMPACTACION:
 		{
@@ -1289,8 +1303,6 @@ void *escuchar_kernel_memory(void *arg)
 		}
 		case AUMENTO_MEMORIA:
 		{
-			t_list *paquete = recibir_paquete(conexion_kernel_memory);
-			list_destroy_and_destroy_elements(paquete, free);
 
 			log_info(logger, "Nuevo Memory Stick detectado. Evaluando procesos suspendidos...");
 

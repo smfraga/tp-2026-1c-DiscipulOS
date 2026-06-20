@@ -113,9 +113,13 @@ void procesar_escritura(int conexion)
 	pthread_mutex_unlock(&mutex_memoria);
 	log_info(logger, "## Escritura de %d bytes", tamanio_a_escribir);
 
-	t_paquete *respuesta = crear_paquete(CONFIRMACION_ESCRITURA);
-	enviar_paquete(respuesta, conexion);
-	eliminar_paquete(respuesta);
+	// t_paquete *respuesta = crear_paquete(CONFIRMACION_ESCRITURA);
+	// enviar_paquete(respuesta, conexion);
+	// eliminar_paquete(respuesta);
+
+	// Codigo nuevo
+	int op_code = CONFIRMACION_ESCRITURA;
+	send(conexion, &op_code, sizeof(int), 0);
 
 	list_destroy_and_destroy_elements(paquete_escritura, free);
 }
