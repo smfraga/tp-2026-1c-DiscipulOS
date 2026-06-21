@@ -1228,6 +1228,8 @@ void *escuchar_kernel_memory(void *arg)
 				enviar_paquete(paquete_fin, conexion_kernel_memory);
 
 				eliminar_paquete(paquete_fin);
+
+				destruir_proceso(proceso_a_finalizar);
 			}
 			else
 			{
@@ -2042,6 +2044,8 @@ void terminar_proceso(int pid, int id_cpu, t_list *paquete)
 	enviar_paquete(paquete_fin, conexion_kernel_memory);
 
 	eliminar_paquete(paquete_fin);
+
+	destruir_proceso(proceso_terminado);
 
 	// como se libero espacio des-suspendo procesos.
 	pthread_mutex_lock(&mutex_estado_susp_ready);

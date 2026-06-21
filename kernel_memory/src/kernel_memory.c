@@ -840,7 +840,7 @@ void eliminar_hueco(int base, int tamanio_segmento)
 
 void crear_segmento(t_list *tabla_segmentos_proceso, int base, int id, int limite)
 {
-	t_segmento *nuevo_segmento = malloc(sizeof(t_segmento));
+	t_segmento *nuevo_segmento = calloc(1, sizeof(t_segmento));
 	nuevo_segmento->base = base;
 	nuevo_segmento->id = id;
 	nuevo_segmento->limite = limite;

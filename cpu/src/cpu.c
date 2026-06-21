@@ -634,6 +634,8 @@ bool mmu_escribir_memoria(int direccion_logica, int tamanio_a_escribir, void *co
 	agregar_a_paquete(paquete_nuevo, contenido_a_escribir, tamanio_a_escribir);
 	enviar_paquete(paquete_nuevo, conexion_kernel_memory);
 
+	eliminar_paquete(paquete_nuevo);
+
 	int op_code = recibir_operacion(conexion_kernel_memory);
 	t_list *paquete_recibido = recibir_paquete(conexion_kernel_memory);
 	int pid = *(int*)list_get(paquete_recibido, 0);
