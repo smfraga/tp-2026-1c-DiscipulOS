@@ -84,8 +84,6 @@ void recibir_tamanio_maximo_segmento()
 		t_list *paquete = recibir_paquete(conexion_kernel_memory);
 		tamanio_maximo_segmento = *(uint32_t *)list_get(paquete, 0);
 
-		log_debug(logger, "Tamaño máximo de segmento recibido del Kernel Memory: %u", tamanio_maximo_segmento);
-
 		list_destroy_and_destroy_elements(paquete, free);
 	}
 	else
@@ -151,7 +149,6 @@ void informar_disponibilidad_cpu()
 	enviar_paquete(paquete, conexion_kernel_scheduler);
 	eliminar_paquete(paquete);
 
-	log_debug(logger, "CPU %d esperando a recibir órdenes para ejecutar procesos...", id_cpu);
 }
 
 void *escuchar_nuevos_memory_sticks(void *arg)
@@ -235,21 +232,16 @@ void recibir_contexto_ejecucion(t_registros *registros_a_actualizar)
 {
 	t_list *contexto = recibir_paquete(conexion_kernel_memory);
 
-	// 1. Actualizamos los registros (Posición 0)
 	t_registros *registros_recibidos = list_get(contexto, 0);
 	*registros_a_actualizar = *registros_recibidos;
 
-	// 2. Limpiamos la tabla de segmentos vieja de la CPU para no tener Memory Leaks
 	pthread_mutex_lock(&mutex_tabla_segmentos);
 	list_clean_and_destroy_elements(tabla_segmentos_actual, destruir_segmento);
 
-	// 3. Leemos la cantidad de segmentos (Posición 1)
 	int cant_segmentos = *(int *)list_get(contexto, 1);
 
-	// 4. Extraemos cada segmento y lo guardamos en la tabla
 	for (int i = 0; i < cant_segmentos; i++)
 	{
-		// Los segmentos empiezan a partir de la posición 2 del paquete
 		t_segmento *seg_km = list_get(contexto, 2 + i);
 
 		t_segmento_cpu *nuevo_seg_cpu = malloc(sizeof(t_segmento_cpu));
@@ -271,13 +263,11 @@ void solicitar_contexto_ejecucion(int pid)
 	enviar_paquete(paquete, conexion_kernel_memory);
 	eliminar_paquete(paquete);
 
-	log_debug(logger, "Solicitud del contexto de ejecución del PID %d realizada", pid);
 
 	int cod_op = recibir_operacion(conexion_kernel_memory);
 	if (cod_op == RESPUESTA_CONTEXTO_EJECUCION)
 	{
 		recibir_contexto_ejecucion(&registros);
-		log_debug(logger, "Contexto de ejecución del PID %d recibido", pid);
 	}
 }
 
@@ -290,7 +280,6 @@ char *etapa_fetch_instruccion(int pid, uint32_t pc)
 	enviar_paquete(paquete, conexion_kernel_memory);
 	eliminar_paquete(paquete);
 
-	log_debug(logger, "Solicitud de instrucción a ejecutar del proceso (PID %d, PC %u) realizada", pid, pc);
 
 	int cod_op = recibir_operacion(conexion_kernel_memory);
 	if (cod_op == RESPUESTA_INSTRUCCION)
@@ -299,7 +288,7 @@ char *etapa_fetch_instruccion(int pid, uint32_t pc)
 		char *instruccion = (char *)list_get(paquete_recibido, 0);
 
 		list_destroy(paquete_recibido);
-		log_debug(logger, "PID %d - FETCH - Instrucción recibida: [%s]", pid, instruccion);
+		log_debug(logger, "PID %d - FETCH - Instrucción recibida: %s", pid, instruccion);
 		return instruccion;
 	}
 	else
@@ -348,7 +337,7 @@ cod_instruccion obtener_instruccion(char *operacion)
 	if (strcmp(operacion, "EXIT") == 0)
 		return EXIT;
 
-	log_error(logger, "Instrucción no reconocida: [%s]", operacion);
+	log_error(logger, "Instrucción no reconocida: %s", operacion);
 	return ERROR;
 }
 
@@ -420,7 +409,6 @@ void ejecutar_instruccion_set(char *registro, char *valor)
 {
 	uint32_t numero = (uint32_t)atoi(valor);
 	escribir_registro(registro, numero);
-	log_debug(logger, "Instrucción ejecutada correctamente");
 }
 
 void ejecutar_instruccion_sum(char *registro_destino, char *registro_origen)
@@ -429,7 +417,6 @@ void ejecutar_instruccion_sum(char *registro_destino, char *registro_origen)
 	uint32_t valor_origen = leer_registro(registro_origen);
 
 	escribir_registro(registro_destino, valor_destino + valor_origen);
-	log_debug(logger, "Instrucción ejecutada correctamente");
 }
 
 void ejecutar_instruccion_sub(char *registro_destino, char *registro_origen)
@@ -438,7 +425,6 @@ void ejecutar_instruccion_sub(char *registro_destino, char *registro_origen)
 	uint32_t valor_origen = leer_registro(registro_origen);
 
 	escribir_registro(registro_destino, valor_destino - valor_origen);
-	log_debug(logger, "Instrucción ejecutada correctamente");
 }
 
 bool ejecutar_instruccion_jnz(char *registro, char *instruccion)
@@ -446,7 +432,6 @@ bool ejecutar_instruccion_jnz(char *registro, char *instruccion)
 	if (leer_registro(registro) != 0)
 	{
 		registros.pc = (uint32_t)atoi(instruccion);
-		log_debug(logger, "Instrucción ejecutada correctamente");
 		return true;
 	}
 	return false;
@@ -649,7 +634,6 @@ bool mmu_escribir_memoria(int direccion_logica, int tamanio_a_escribir, void *co
 
 	list_destroy_and_destroy_elements(paquete_recibido, free);
 
-	log_debug(logger, "MOV_OUT ejecutado con exito");
 
 	// int bytes_restantes = tamanio_a_escribir;
 	// int bytes_procesados = 0;
@@ -758,12 +742,11 @@ void enviar_contexto_ejecucion(int pid)
 	enviar_paquete(paquete, conexion_kernel_memory);
 	eliminar_paquete(paquete);
 
-	log_debug(logger, "Se envío el contexto de ejecución del PID %d al Kernel Memory", pid);
 
 	int op_code = recibir_operacion(conexion_kernel_memory);
 	if (op_code == OK_ACTUALIZAR_CONTEXTO_EJECUCION)
 	{
-		log_debug(logger, "El kernel memory actualizo el contexto de ejecucion del PID %d", pid);
+		log_debug(logger, "El Kernel Memory actualizó el contexto de ejecución del PID %d", pid);
 	}
 }
 
@@ -949,7 +932,6 @@ void devolver_pid(int pid, op_code motivo)
 	enviar_paquete(paquete, conexion_kernel_scheduler);
 	eliminar_paquete(paquete);
 
-	log_debug(logger, "Se devolvió el PID %d al Kernel Scheduler por el motivo %d", pid, motivo);
 }
 
 void ejecutar_ciclo_instruccion(int pid, int check_interrupcion)
@@ -960,7 +942,6 @@ void ejecutar_ciclo_instruccion(int pid, int check_interrupcion)
 		op_code motivo_desalojo = etapa_check_interruption(pid);
 		if (motivo_desalojo != -1)
 		{
-			log_debug(logger, "Interrumpiendo ejecución de PID %d antes de iniciar el ciclo de instrucciones", pid);
 			enviar_contexto_ejecucion(pid);
 			devolver_pid(pid, motivo_desalojo);
 			proceso_ejecutando = false;
@@ -998,7 +979,6 @@ void ejecutar_ciclo_instruccion(int pid, int check_interrupcion)
 		op_code motivo_desalojo = etapa_check_interruption(pid);
 		if (proceso_ejecutando && motivo_desalojo != -1)
 		{
-			log_debug(logger, "Interrumpiendo ejecución de PID %d", pid);
 			enviar_contexto_ejecucion(pid);
 			devolver_pid(pid, motivo_desalojo);
 			proceso_ejecutando = false;
