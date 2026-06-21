@@ -532,7 +532,7 @@ bool mmu_leer_memoria(int direccion_logica, int tamanio_a_leer, void *contenido_
 
 	if ((desplazamiento_segmento + tamanio_a_leer) > segmento->tamanio)
 	{
-		log_error(logger, "SEG_FAULT en lectura. Dirección Lógica: %u", direccion_logica);
+		log_debug(logger, "SEG_FAULT en lectura. Dirección Lógica: %u", direccion_logica);
 		enviar_contexto_ejecucion(pid_en_ejecucion);
 		devolver_pid(pid_en_ejecucion, SEG_FAULT);
 		return false;
@@ -568,7 +568,10 @@ bool mmu_leer_memoria(int direccion_logica, int tamanio_a_leer, void *contenido_
 		if (socket_ms == -1)
 			return false;
 
-		void *contenido_leido = pedir_lectura_memory_stick(socket_ms, direccion_fisica_global, bytes_a_leer);
+		// void *contenido_leido = pedir_lectura_memory_stick(socket_ms, direccion_fisica_global, bytes_a_leer);
+
+		int direccion_local = direccion_fisica_global - memory_stick->base_fisica_global;
+		void *contenido_leido = pedir_lectura_memory_stick(socket_ms, direccion_local, bytes_a_leer);
 
 		if (contenido_leido == NULL)
 			return false;
@@ -603,7 +606,7 @@ bool mmu_escribir_memoria(int direccion_logica, int tamanio_a_escribir, void *co
 
 	if ((desplazamiento_segmento + tamanio_a_escribir) > segmento->tamanio)
 	{
-		log_error(logger, "SEG_FAULT en escritura. Dirección Lógica: %d", direccion_logica);
+		log_debug(logger, "SEG_FAULT en escritura. Dirección Lógica: %d", direccion_logica);
 		enviar_contexto_ejecucion(pid_en_ejecucion);
 		devolver_pid(pid_en_ejecucion, SEG_FAULT);
 		return false;
@@ -667,7 +670,10 @@ bool mmu_escribir_memoria(int direccion_logica, int tamanio_a_escribir, void *co
 		void *fragmento_a_escribir = (uint8_t *)contenido_a_escribir + bytes_procesados;
 
 		// Envía el paquete SOLICITUD_ESCRITURA_MEMORIA directo al puerto del MS
-		bool escritura_exitosa = pedir_escritura_memory_stick(socket_ms, direccion_fisica_global, bytes_a_escribir, fragmento_a_escribir);
+		// bool escritura_exitosa = pedir_escritura_memory_stick(socket_ms, direccion_fisica_global, bytes_a_escribir, fragmento_a_escribir);
+
+		int direccion_local = direccion_fisica_global - memory_stick->base_fisica_global;
+		bool escritura_exitosa = pedir_escritura_memory_stick(socket_ms, direccion_local, bytes_a_escribir, fragmento_a_escribir);
 
 		if (!escritura_exitosa)
 			return false;
