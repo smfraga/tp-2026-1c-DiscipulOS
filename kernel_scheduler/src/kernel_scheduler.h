@@ -40,6 +40,11 @@ extern int indice_des_suspension;
 extern int suspension_timeout;
 extern int contador_suspensiones;
 
+extern t_list **colas_cmn;
+extern char **algoritmos_cmn;
+extern int cantidad_colas_cmn;
+extern bool desalojo_habilitado;
+
 typedef struct
 {
     int pid;
@@ -149,3 +154,4 @@ bool mayor_prioridad(void* a, void* b);
 void evaluar_des_suspension();
 void* hilo_esperar_cpus_y_compactar(void* arg);
 void terminar_proceso(int pid, int id_cpu, t_list *paquete);
+void encolar_en_ready(t_proceso *proceso, bool al_principio);
