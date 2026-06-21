@@ -611,7 +611,7 @@ bool mmu_escribir_memoria(int direccion_logica, int tamanio_a_escribir, void *co
 
 	int direccion_fisica_global = segmento->base_fisica + desplazamiento_segmento;
 
-	// Codigo nuevo
+	/* Codigo nuevo
 	t_paquete *paquete_nuevo = crear_paquete(SOLICITUD_ESCRITURA_MEMORIA);
 	agregar_a_paquete(paquete_nuevo, &pid_en_ejecucion, sizeof(int));
 	agregar_a_paquete(paquete_nuevo, &direccion_fisica_global, sizeof(int));
@@ -633,8 +633,54 @@ bool mmu_escribir_memoria(int direccion_logica, int tamanio_a_escribir, void *co
 	}
 
 	list_destroy_and_destroy_elements(paquete_recibido, free);
+	*/
+	int bytes_restantes = tamanio_a_escribir;
+	int bytes_procesados = 0;
 
+	while (bytes_restantes > 0)
+	{
+		t_memory_stick *memory_stick = buscar_memory_stick(direccion_fisica_global);
 
+		if (memory_stick == NULL)
+		{
+			log_error(logger, "Dirección Física %d fuera de rango de Memory Sticks", direccion_fisica_global);
+			return false;
+		}
+
+		int bytes_disponibles_en_ms = (memory_stick->tamanio + memory_stick->base_fisica_global) - direccion_fisica_global;
+
+		int bytes_a_escribir;
+		if (bytes_restantes < bytes_disponibles_en_ms)
+		{
+			bytes_a_escribir = bytes_restantes;
+		}
+		else
+		{
+			bytes_a_escribir = bytes_disponibles_en_ms;
+		}
+
+		// Establece (o recupera) la conexión directa con el MS específico
+		int socket_ms = obtener_socket_memory_stick(memory_stick);
+		if (socket_ms == -1)
+			return false;
+
+		void *fragmento_a_escribir = (uint8_t *)contenido_a_escribir + bytes_procesados;
+
+		// Envía el paquete SOLICITUD_ESCRITURA_MEMORIA directo al puerto del MS
+		bool escritura_exitosa = pedir_escritura_memory_stick(socket_ms, direccion_fisica_global, bytes_a_escribir, fragmento_a_escribir);
+
+		if (!escritura_exitosa)
+			return false;
+
+		log_info(logger, "PID: %d - Acción: ESCRIBIR - Dirección Física: %d - Valor: %d",
+				 pid_en_ejecucion, direccion_fisica_global, bytes_a_escribir);
+
+		bytes_restantes -= bytes_a_escribir;
+		direccion_fisica_global += bytes_a_escribir;
+		bytes_procesados += bytes_a_escribir;
+	}
+
+	return true;
 	// int bytes_restantes = tamanio_a_escribir;
 	// int bytes_procesados = 0;
 
@@ -679,7 +725,6 @@ bool mmu_escribir_memoria(int direccion_logica, int tamanio_a_escribir, void *co
 	// 	bytes_procesados += bytes_a_escribir;
 	// }
 
-	return true;
 }
 
 bool ejecutar_instruccion_mov_in(char *registro_datos)
@@ -880,20 +925,41 @@ bool etapa_execute_instruccion(char **instruccion_parseada, cod_instruccion inst
 		seguir_ejecutando = ejecutar_instruccion_copy_mem(instruccion_parseada[1]);
 		break;
 
-	// Syscalls
+	// Syscalls con 1 parámetro
 	case MUTEX_CREATE:
 	case MUTEX_LOCK:
 	case MUTEX_UNLOCK:
-	case MEM_ALLOC:
 	case MEM_FREE:
 	case SLEEP:
+		log_info(logger, "## PID: %d  - Ejecutando: %s - %s", pid, nombre_instruccion, instruccion_parseada[1]);
+		if (!(*pc_modificado)) {
+			registros.pc++;
+			*pc_modificado = true;
+		}
+		enviar_contexto_ejecucion(pid);
+		enviar_syscall(pid, instruccion_code, instruccion_parseada);
+		seguir_ejecutando = false;
+		break;
+
+	// Syscalls con 2 parámetros
+	case MEM_ALLOC:
 	case STDOUT:
 	case STDIN:
 	case INIT_PROC:
+		log_info(logger, "## PID: %d  - Ejecutando: %s - %s %s", pid, nombre_instruccion, instruccion_parseada[1], instruccion_parseada[2]);
+		if (!(*pc_modificado)) {
+			registros.pc++;
+			*pc_modificado = true;
+		}
+		enviar_contexto_ejecucion(pid);
+		enviar_syscall(pid, instruccion_code, instruccion_parseada);
+		seguir_ejecutando = false;
+		break;
+
+	// Syscalls sin parámetros
 	case EXIT:
 		log_info(logger, "## PID: %d  - Ejecutando: %s", pid, nombre_instruccion);
-		if (!(*pc_modificado))
-		{
+		if (!(*pc_modificado)) {
 			registros.pc++;
 			*pc_modificado = true;
 		}

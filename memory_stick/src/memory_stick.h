@@ -7,10 +7,14 @@ int memory_delay;
 int tamanio_memoria;
 int conexion_kernel_memory;
 t_config *config;
+typedef struct {
+    int socket;
+    char origen[32];
+} t_args_conexion;
 
 bool direccion_es_valida(uint32_t desplazamiento, uint32_t tamanio);
-void procesar_lectura(int conexion);
-void procesar_escritura(int conexion);
+void procesar_lectura(int conexion, char *origen);
+void procesar_escritura(int conexion, char *origen);
 void *atender_peticiones(void* arg);
 void esperar_conexiones(int server_fd);
 void handshake(char *ip, char *puerto);

@@ -35,9 +35,13 @@ int main(int argc, char *argv[])
 
 	handshake(ip, puerto);
 
-	pthread_t hilo_kernel_memory;
-	pthread_create(&hilo_kernel_memory, NULL, atender_peticiones, (void *)(intptr_t)conexion_kernel_memory);
-	pthread_detach(hilo_kernel_memory);
+	t_args_conexion *args_km = malloc(sizeof(t_args_conexion));
+    args_km->socket = conexion_kernel_memory;
+    strcpy(args_km->origen, "KERNEL_MEMORY");
+
+    pthread_t hilo_kernel_memory;
+    pthread_create(&hilo_kernel_memory, NULL, atender_peticiones, args_km);
+    pthread_detach(hilo_kernel_memory);
 	// liberar_conexion(conexion_kernel_memory);
 
 	esperar_conexiones(server_fd);
@@ -56,17 +60,17 @@ bool direccion_es_valida(uint32_t desplazamiento, uint32_t tamanio)
 	return (desplazamiento + tamanio <= tamanio_memoria);
 }
 
-void procesar_lectura(int conexion)
+void procesar_lectura(int conexion, char *origen)
 {
 	t_list *paquete_lectura = recibir_paquete(conexion);
 	int desplazamiento = *(int *)list_get(paquete_lectura, 0);
 	int tamanio_a_leer = *(int *)list_get(paquete_lectura, 1);
 
-	log_debug(logger, "Petición de lectura: %d bytes desde la dirección física %d", tamanio_a_leer, desplazamiento);
+	log_debug(logger, "[%s] Petición de lectura: %d bytes desde la dirección física %d", origen, tamanio_a_leer, desplazamiento);
 
 	if (!direccion_es_valida(desplazamiento, tamanio_a_leer))
 	{
-		log_error(logger, "Intento de lectura fuera de límites. Desplazamiento: %d, Tamanio: %d", desplazamiento, tamanio_a_leer);
+		log_error(logger, "[%s] Intento de lectura fuera de límites. Desplazamiento: %d, Tamanio: %d", origen, desplazamiento, tamanio_a_leer);
 		list_destroy_and_destroy_elements(paquete_lectura, free);
 		return;
 	}
@@ -90,18 +94,18 @@ void procesar_lectura(int conexion)
 	list_destroy_and_destroy_elements(paquete_lectura, free);
 }
 
-void procesar_escritura(int conexion)
+void procesar_escritura(int conexion, char *origen)
 {
 	t_list *paquete_escritura = recibir_paquete(conexion);
 	int desplazamiento = *(int *)list_get(paquete_escritura, 0);
 	int tamanio_a_escribir = *(int *)list_get(paquete_escritura, 1);
 	void *contenido_a_escribir = list_get(paquete_escritura, 2);
 
-	log_debug(logger, "Petición de escritura: %d bytes en la dirección física %d", tamanio_a_escribir, desplazamiento);
+	log_debug(logger, "[%s] Petición de escritura: %d bytes en la dirección física %d", origen, tamanio_a_escribir, desplazamiento);
 
 	if (!direccion_es_valida(desplazamiento, tamanio_a_escribir))
 	{
-		log_error(logger, "Intento de escritura fuera de límites. Desplazamiento: %d, Tamanio: %d", desplazamiento, tamanio_a_escribir);
+		log_error(logger, "[%s] Intento de escritura fuera de límites. Desplazamiento: %d, Tamanio: %d", origen, desplazamiento, tamanio_a_escribir);
 		list_destroy_and_destroy_elements(paquete_escritura, free);
 		return;
 	}
@@ -126,42 +130,40 @@ void procesar_escritura(int conexion)
 
 void *atender_peticiones(void *arg)
 {
-	int socket_cliente = (int)(intptr_t)arg;
+	t_args_conexion *args = (t_args_conexion *)arg;
+    int socket_cliente = args->socket;
+    char origen[32];
+    strcpy(origen, args->origen);
+    free(args);
 
-	while (true)
-	{
-		int cod_op = recibir_operacion(socket_cliente);
-		if (cod_op == -1 || cod_op == 0)
-		{
-			log_warning(logger, "Conexión perdida. Operación recibida: %d", cod_op);
-			break;
-		}
+    while (true)
+    {
+        int cod_op = recibir_operacion(socket_cliente);
+        if (cod_op == -1 || cod_op == 0)
+        {
+            log_warning(logger, "[%s] Conexión perdida. Operación recibida: %d", origen, cod_op);
+            break;
+        }
 
-		switch (cod_op)
-		{
-		case HANDSHAKE_CPU:
-		{
-			handshake_cpu(socket_cliente);
-			break;
-		}
-		case SOLICITUD_LECTURA_MEMORIA:
-		{
-			procesar_lectura(socket_cliente);
-			break;
-		}
-		case SOLICITUD_ESCRITURA_MEMORIA:
-		{
-			procesar_escritura(socket_cliente);
-			break;
-		}
-		default:
-			log_warning(logger, "Operación desconocida recibida: %d", cod_op);
-			break;
-		}
-	}
+        switch (cod_op)
+        {
+        case HANDSHAKE_CPU:
+            handshake_cpu(socket_cliente);
+            break;
+        case SOLICITUD_LECTURA_MEMORIA:
+            procesar_lectura(socket_cliente, origen); // Pasamos el origen
+            break;
+        case SOLICITUD_ESCRITURA_MEMORIA:
+            procesar_escritura(socket_cliente, origen); // Pasamos el origen
+            break;
+        default:
+            log_warning(logger, "[%s] Operación desconocida recibida: %d", origen, cod_op);
+            break;
+        }
+    }
 
-	close(socket_cliente);
-	return NULL;
+    close(socket_cliente);
+    return NULL;
 }
 
 void esperar_conexiones(int server_fd)
@@ -188,8 +190,12 @@ void esperar_conexiones(int server_fd)
 			log_info(logger, "## CPU %d Conectada", id);
 
 			list_destroy_and_destroy_elements(datos_cpu, free);
-			pthread_create(&hilo_cpu, NULL, atender_peticiones, (void *)(intptr_t)socket_cliente);
-			pthread_detach(hilo_cpu);
+			t_args_conexion *args_cpu = malloc(sizeof(t_args_conexion));
+            args_cpu->socket = socket_cliente;
+            sprintf(args_cpu->origen, "CPU %d", id);
+
+            pthread_create(&hilo_cpu, NULL, atender_peticiones, args_cpu);
+            pthread_detach(hilo_cpu);
 			break;
 		default:
 			log_error(logger, "No recibi un handshake de CPU. Operación recibida: %d", cod_op);
