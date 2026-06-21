@@ -467,7 +467,6 @@ void escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos)
 	while (bytes_restantes_escribir > 0)
 	{
 		t_memory_stick *ms_elegido = obtener_memory_stick(dir_actual);
-
 		int base_ms = ms_elegido->direccion_fisica;
 		int tam_ms = ms_elegido->tamanio;
 
@@ -556,12 +555,12 @@ void ejecutar_compactacion()
 
 		crear_segmento_nuevo(tabla_segmentos_proceso, compactacion_pendiente.id_segmento, compactacion_pendiente.tamanio);
 		log_info(logger, "## PID: %d - Segmento Creado %d - Tamaño: %d", compactacion_pendiente.pid, compactacion_pendiente.id_segmento, compactacion_pendiente.tamanio);
-	}
 
 	t_paquete *paquete_respuesta = crear_paquete(OK_MEM_ALLOC);
 	agregar_a_paquete(paquete_respuesta, &compactacion_pendiente.pid, sizeof(int));
 	enviar_paquete(paquete_respuesta, conexion_ks);
 	eliminar_paquete(paquete_respuesta);
+	}
 
 	// Reiniciamos el estado de control de pendientes
 	compactacion_pendiente.esta_pendiente = false;
@@ -1094,7 +1093,6 @@ void des_suspender_proceso()
 		{
 			t_swap_segmento *segmento_swap = list_get(proceso->tabla_swap_segmentos, i);
 			list_destroy_and_destroy_elements(segmento_swap->bloques, free);
-			i--;
 			free(segmento_swap);
 		}
 		list_clean(proceso->tabla_swap_segmentos);
