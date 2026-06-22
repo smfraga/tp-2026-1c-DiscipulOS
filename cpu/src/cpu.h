@@ -44,6 +44,7 @@ void destruir_segmento(void* segmento);
 void destruir_conexion_ms(void* conexion);
 void informar_disponibilidad_cpu();
 void *escuchar_nuevos_memory_sticks(void *arg);
+char *obtener_nombre_interrupcion(op_code motivo);
 void* escuchar_interrupciones(void *arg);
 void recibir_contexto_ejecucion(t_registros *registros_actualizados);
 void solicitar_contexto_ejecucion(int pid);

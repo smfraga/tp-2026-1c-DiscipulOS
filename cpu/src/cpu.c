@@ -194,6 +194,21 @@ void *escuchar_nuevos_memory_sticks(void *arg)
 	}
 }
 
+char* obtener_nombre_interrupcion(op_code motivo)
+{
+    switch (motivo)
+    {
+        case FIN_QUANTUM: 
+            return "FIN_QUANTUM";
+        case DESALOJO_COMPACTACION: 
+            return "DESALOJO_COMPACTACION";
+        case DESALOJO_POR_PRIORIDAD: 
+            return "DESALOJO_POR_PRIORIDAD";
+        default: 
+            return "DESCONOCIDO";
+    }
+}
+
 void *escuchar_interrupciones(void *arg)
 {
 	int conexion = *(int *)arg;
@@ -1030,6 +1045,7 @@ op_code etapa_check_interruption(int pid)
 	if (interrupcion_pendiente && pid_en_ejecucion == pid)
 	{
 		log_info(logger, "## Interrupción recibida");
+		log_debug(logger, "Atendiendo interrupción para PID %d con motivo: %s", pid, obtener_nombre_interrupcion(motivo_actual_interrupcion));
 		motivo_desalojo = motivo_actual_interrupcion;
 		interrupcion_pendiente = false;
 	}
@@ -1057,6 +1073,7 @@ void ejecutar_ciclo_instruccion(int pid, int check_interrupcion)
 			enviar_contexto_ejecucion(pid);
 			devolver_pid(pid, motivo_desalojo);
 			proceso_ejecutando = false;
+			log_debug(logger, "Interrupción atendida y finalizada para PID %d. Proceso devuelto al Kernel Scheduler.", pid);
 		}
 	}
 
@@ -1094,6 +1111,7 @@ void ejecutar_ciclo_instruccion(int pid, int check_interrupcion)
 			enviar_contexto_ejecucion(pid);
 			devolver_pid(pid, motivo_desalojo);
 			proceso_ejecutando = false;
+			log_debug(logger, "Interrupción atendida y finalizada para PID %d.", pid);
 		}
 
 		string_array_destroy(instruccion_parseada);

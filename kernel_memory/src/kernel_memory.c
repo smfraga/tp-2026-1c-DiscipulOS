@@ -1556,7 +1556,6 @@ void *pedir_lectura_memory_stick(t_memory_stick *ms, int direccion_fisica, int t
 	agregar_a_paquete(paquete, &direccion_fisica, sizeof(int));
 	agregar_a_paquete(paquete, &tamanio, sizeof(int));
 
-	pthread_mutex_lock(&ms->mutex_ms);
 
 	enviar_paquete(paquete, ms->conexion);
 	eliminar_paquete(paquete);
@@ -1564,7 +1563,6 @@ void *pedir_lectura_memory_stick(t_memory_stick *ms, int direccion_fisica, int t
 	sem_wait(&ms->sem_lectura);
 	char *contenido = ms->buffer_lectura;
 	
-	pthread_mutex_unlock(&ms->mutex_ms);
 
 	return contenido;
 }
