@@ -23,7 +23,7 @@ int main(int argc, char *argv[])
 	memory_delay = config_get_int_value(config, "MEMORY_DELAY");
 
 	espacio_memoria_real = malloc(tamanio_memoria);
-	memset(espacio_memoria_real, 0, tamanio_memoria);
+	// memset(espacio_memoria_real, 0, tamanio_memoria);
 
 	pthread_mutex_init(&mutex_memoria, NULL);
 	lista_sockets = list_create();
