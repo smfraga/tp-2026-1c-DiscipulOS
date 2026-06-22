@@ -60,7 +60,9 @@ int main(int argc, char *argv[])
 	list_destroy_and_destroy_elements(tabla_memory_sticks, destruir_conexion_ms);
 	// liberar_conexion(conexion_kernel_memory);
 	// liberar_conexion(conexion_kernel_scheduler);
+	// liberar_conexion(conexion_nuevos_memory_sticks);
 	// liberar_conexion(conexion_memory_stick);
+	// liberar_conexion(conexion_interrupciones);
 	log_destroy(logger);
 	config_destroy(config_cpu);
 
@@ -114,7 +116,10 @@ void recibir_memory_sticks()
             char *puerto = (char *)list_get(paquete_ms, i++);
             ms->ip = string_duplicate(ip);
             ms->puerto = string_duplicate(puerto);
-            ms->socket = -1; 
+			int socket = crear_conexion(ms->ip, ms->puerto);
+            ms->socket = socket;
+
+			handshake(socket);
             
             list_add(tabla_memory_sticks, ms);
             log_debug(logger, "Memory Stick %d agregado (Base: %d, Tamaño: %d)", ms->id, ms->base_fisica_global, ms->tamanio);
@@ -169,7 +174,10 @@ void *escuchar_nuevos_memory_sticks(void *arg)
 			char *puerto = (char *)list_get(paquete, 4);
 			ms->ip = string_duplicate(ip);
 			ms->puerto = string_duplicate(puerto);
-			ms->socket = -1; 
+			int socket = crear_conexion(ms->ip, ms->puerto); 
+			ms->socket = socket;
+
+			handshake(socket);
 			
 			pthread_mutex_lock(&mutex_conexiones_ms);
 			list_add(tabla_memory_sticks, ms);
@@ -564,14 +572,14 @@ bool mmu_leer_memoria(int direccion_logica, int tamanio_a_leer, void *contenido_
 			bytes_a_leer = bytes_disponibles_en_ms;
 		}
 
-		int socket_ms = obtener_socket_memory_stick(memory_stick);
-		if (socket_ms == -1)
-			return false;
+		// int socket_ms = obtener_socket_memory_stick(memory_stick);
+		// if (socket_ms == -1)
+		// 	return false;
 
 		// void *contenido_leido = pedir_lectura_memory_stick(socket_ms, direccion_fisica_global, bytes_a_leer);
 
 		int direccion_local = direccion_fisica_global - memory_stick->base_fisica_global;
-		void *contenido_leido = pedir_lectura_memory_stick(socket_ms, direccion_local, bytes_a_leer);
+		void *contenido_leido = pedir_lectura_memory_stick(memory_stick->socket, direccion_local, bytes_a_leer);
 
 		if (contenido_leido == NULL)
 			return false;
@@ -663,9 +671,9 @@ bool mmu_escribir_memoria(int direccion_logica, int tamanio_a_escribir, void *co
 		}
 
 		// Establece (o recupera) la conexión directa con el MS específico
-		int socket_ms = obtener_socket_memory_stick(memory_stick);
-		if (socket_ms == -1)
-			return false;
+		// int socket_ms = obtener_socket_memory_stick(memory_stick);
+		// if (socket_ms == -1)
+		// 	return false;
 
 		void *fragmento_a_escribir = (uint8_t *)contenido_a_escribir + bytes_procesados;
 
@@ -673,7 +681,7 @@ bool mmu_escribir_memoria(int direccion_logica, int tamanio_a_escribir, void *co
 		// bool escritura_exitosa = pedir_escritura_memory_stick(socket_ms, direccion_fisica_global, bytes_a_escribir, fragmento_a_escribir);
 
 		int direccion_local = direccion_fisica_global - memory_stick->base_fisica_global;
-		bool escritura_exitosa = pedir_escritura_memory_stick(socket_ms, direccion_local, bytes_a_escribir, fragmento_a_escribir);
+		bool escritura_exitosa = pedir_escritura_memory_stick(memory_stick->socket, direccion_local, bytes_a_escribir, fragmento_a_escribir);
 
 		if (!escritura_exitosa)
 			return false;
