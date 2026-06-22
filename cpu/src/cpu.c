@@ -6,17 +6,23 @@ int main(int argc, char *argv[])
 {
 
 	error_argumentos(argc, 2);
-
-	char *archivo_config = argv[1];
 	id_cpu = atoi(argv[2]);
 
+	inicializar_cpu(argv[1]);
+	conectar_modulos();
+	ciclo_principal();
+	apagar_cpu();
+
+	return 0;
+}
+
+void inicializar_cpu(char* archivo_config)
+{
 	config_cpu = procesar_config(archivo_config);
 	t_log_level log_level = procesar_log_level(config_cpu);
 
-	// cada CPU tiene su propio archivo log independiente
 	char *archivo_log = string_from_format("cpu%d.log", id_cpu);
 	char *nombre_modulo = string_from_format("CPU%d", id_cpu);
-
 	logger = iniciar_logger(archivo_log, nombre_modulo, log_level);
 	free(archivo_log);
 	free(nombre_modulo);
@@ -28,7 +34,10 @@ int main(int argc, char *argv[])
 
 	tabla_segmentos_actual = list_create();
 	pthread_mutex_init(&mutex_tabla_segmentos, NULL);
+}
 
+void conectar_modulos()
+{
 	conexion_kernel_memory = conectar_con_modulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config_cpu);
 	conexion_nuevos_memory_sticks = conectar_con_modulo("IP_KERNEL_MEMORY", "PUERTO_NUEVOS_MEMORY_STICKS", config_cpu);
 	conexion_kernel_scheduler = conectar_con_modulo("IP_KERNEL_SCHEDULER", "PUERTO_KERNEL_SCHEDULER", config_cpu);
@@ -42,7 +51,6 @@ int main(int argc, char *argv[])
 	handshake(conexion_kernel_scheduler);
 	handshake(conexion_interrupciones);
 
-	
 	pthread_t hilo_nuevos_memory_sticks;
 	pthread_create(&hilo_nuevos_memory_sticks, NULL, escuchar_nuevos_memory_sticks, &conexion_nuevos_memory_sticks);
 	pthread_detach(hilo_nuevos_memory_sticks);
@@ -50,23 +58,18 @@ int main(int argc, char *argv[])
 	pthread_t hilo_interrupciones;
 	pthread_create(&hilo_interrupciones, NULL, escuchar_interrupciones, &conexion_interrupciones);
 	pthread_detach(hilo_interrupciones);
+}
 
-	ciclo_principal();
-
+void apagar_cpu()
+{
 	pthread_mutex_destroy(&mutex_cpu);
 	pthread_mutex_destroy(&mutex_tabla_segmentos);
 	pthread_mutex_destroy(&mutex_conexiones_ms);
 	list_destroy_and_destroy_elements(tabla_segmentos_actual, destruir_segmento);
 	list_destroy_and_destroy_elements(tabla_memory_sticks, destruir_conexion_ms);
-	// liberar_conexion(conexion_kernel_memory);
-	// liberar_conexion(conexion_kernel_scheduler);
-	// liberar_conexion(conexion_nuevos_memory_sticks);
-	// liberar_conexion(conexion_memory_stick);
-	// liberar_conexion(conexion_interrupciones);
+	
 	log_destroy(logger);
 	config_destroy(config_cpu);
-
-	return 0;
 }
 
 void destruir_segmento(void *elemento)
@@ -377,17 +380,30 @@ t_memory_stick *buscar_memory_stick(int direccion_fisica_global)
 	return NULL;
 }
 
-void *pedir_lectura_memory_stick(int socket_ms, int direccion_fisica, int tamanio)
+int traducir_y_validar_direccion(int direccion_logica, int tamanio_operacion)
+{
+	int num_segmento = direccion_logica / (int)tamanio_maximo_segmento;
+	int desplazamiento = direccion_logica % (int)tamanio_maximo_segmento;
+
+	t_segmento_cpu *segmento = buscar_segmento(num_segmento);
+
+	if (segmento == NULL || (desplazamiento + tamanio_operacion) > segmento->tamanio) {
+		return -1; // SEG_FAULT
+	}
+
+	return segmento->base_fisica + desplazamiento;
+}
+
+void *pedir_lectura_memory_stick(int socket_ms, int direccion_local, int tamanio)
 {
 	t_paquete *paquete = crear_paquete(SOLICITUD_LECTURA_MEMORIA);
-	agregar_a_paquete(paquete, &direccion_fisica, sizeof(int));
+	agregar_a_paquete(paquete, &direccion_local, sizeof(int));
 	agregar_a_paquete(paquete, &tamanio, sizeof(int));
 	enviar_paquete(paquete, socket_ms);
 	eliminar_paquete(paquete);
 
 	int cod_op = recibir_operacion(socket_ms);
-	if (cod_op == CONFIRMACION_LECTURA)
-	{
+	if (cod_op == CONFIRMACION_LECTURA) {
 		t_list *paquete_recibido = recibir_paquete(socket_ms);
 		char *contenido_recibido = (char *)list_get(paquete_recibido, 0);
 		int tamanio_recibido = *(int *)list_get(paquete_recibido, 1);
@@ -398,89 +414,53 @@ void *pedir_lectura_memory_stick(int socket_ms, int direccion_fisica, int tamani
 		list_destroy_and_destroy_elements(paquete_recibido, free);
 		return contenido;
 	}
-	else
-	{
-		log_error(logger, "Error al recibir respuesta de lectura de Memory Stick. OpCode recibido: %d", cod_op);
-		return NULL;
-	}
+	log_error(logger, "Error al recibir respuesta de lectura MS.");
+	return NULL;
 }
 
-bool pedir_escritura_memory_stick(int socket_ms, int direccion_fisica, int tamanio, void *contenido)
+bool pedir_escritura_memory_stick(int socket_ms, int direccion_local, int tamanio, void *contenido)
 {
 	t_paquete *paquete = crear_paquete(SOLICITUD_ESCRITURA_MEMORIA);
-	agregar_a_paquete(paquete, &direccion_fisica, sizeof(int));
+	agregar_a_paquete(paquete, &direccion_local, sizeof(int));
 	agregar_a_paquete(paquete, &tamanio, sizeof(int));
 	agregar_a_paquete(paquete, contenido, tamanio);
 	enviar_paquete(paquete, socket_ms);
 	eliminar_paquete(paquete);
 
-	int cod_op = recibir_operacion(socket_ms);
-	if (cod_op == CONFIRMACION_ESCRITURA)
-	{
-		return true;
-	}
-	else
-	{
-		log_error(logger, "Error al recibir respuesta de escritura de Memory Stick. OpCode recibido: %d", cod_op);
-		return false;
-	}
+	if (recibir_operacion(socket_ms) == CONFIRMACION_ESCRITURA) return true;
+	
+	log_error(logger, "Error al recibir respuesta de escritura MS.");
+	return false;
 }
 
 bool mmu_leer_memoria(int direccion_logica, int tamanio_a_leer, void *contenido_destino)
 {
-	int num_segmento = direccion_logica / (int)tamanio_maximo_segmento;
-	int desplazamiento_segmento = direccion_logica % (int)tamanio_maximo_segmento;
-
-	t_segmento_cpu *segmento = buscar_segmento(num_segmento);
-
-	if (segmento == NULL)
-	{
-		log_error(logger, "Error: Segmento %u no encontrado para la dirección lógica %u", num_segmento, direccion_logica);
-		return false;
-	}
-
-	if ((desplazamiento_segmento + tamanio_a_leer) > segmento->tamanio)
-	{
-		log_debug(logger, "SEG_FAULT en lectura. Dirección Lógica: %u", direccion_logica);
+	int direccion_fisica_global = traducir_y_validar_direccion(direccion_logica, tamanio_a_leer);
+	if (direccion_fisica_global == -1) {
+		log_debug(logger, "SEG_FAULT en lectura. Dirección Lógica: %d", direccion_logica);
 		enviar_contexto_ejecucion(pid_en_ejecucion);
 		devolver_pid(pid_en_ejecucion, SEG_FAULT);
 		return false;
 	}
 
-	int direccion_fisica_global = segmento->base_fisica + desplazamiento_segmento;
+	int dir_inicial_log = direccion_fisica_global;
 	int bytes_restantes = tamanio_a_leer;
 	int bytes_procesados = 0;
 
 	while (bytes_restantes > 0)
 	{
-		t_memory_stick *memory_stick = buscar_memory_stick(direccion_fisica_global);
+		t_memory_stick *ms = buscar_memory_stick(direccion_fisica_global);
+		if (ms == NULL) return false;
 
-		if (memory_stick == NULL)
-		{
-			log_error(logger, "Dirección Física %u fuera de rango de Memory Sticks", direccion_fisica_global);
-			return false;
-		}
+		int bytes_disponibles_en_ms = (ms->tamanio + ms->base_fisica_global) - direccion_fisica_global;
+		int bytes_a_leer = (bytes_restantes < bytes_disponibles_en_ms) ? bytes_restantes : bytes_disponibles_en_ms;
 
-		int bytes_disponibles_en_ms = (memory_stick->tamanio + memory_stick->base_fisica_global) - direccion_fisica_global;
+		int direccion_local = direccion_fisica_global - ms->base_fisica_global;
+		void *contenido_leido = pedir_lectura_memory_stick(ms->socket, direccion_local, bytes_a_leer);
 
-		int bytes_a_leer;
-		if (bytes_restantes < bytes_disponibles_en_ms)
-		{
-			bytes_a_leer = bytes_restantes;
-		}
-		else
-		{
-			bytes_a_leer = bytes_disponibles_en_ms;
-		}
-
-		int direccion_local = direccion_fisica_global - memory_stick->base_fisica_global;
-		void *contenido_leido = pedir_lectura_memory_stick(memory_stick->socket, direccion_local, bytes_a_leer);
-
-		if (contenido_leido == NULL)
-			return false;
+		if (contenido_leido == NULL) return false;
 
 		memcpy((uint8_t *)contenido_destino + bytes_procesados, contenido_leido, bytes_a_leer);
-
 		free(contenido_leido);
 
 		bytes_restantes -= bytes_a_leer;
@@ -488,72 +468,38 @@ bool mmu_leer_memoria(int direccion_logica, int tamanio_a_leer, void *contenido_
 		bytes_procesados += bytes_a_leer;
 	}
 
-	uint32_t valor_leido = 0;
-	if (tamanio_a_leer == 1) {
-		valor_leido = (uint32_t)(*(uint8_t *)contenido_destino);
-	} else if (tamanio_a_leer == 4) {
-		valor_leido = *(uint32_t *)contenido_destino;
-	}
-	
-	int dir_inicial = segmento->base_fisica + desplazamiento_segmento;
-	log_info(logger, "PID: %d - Acción: LEER - Dirección Física: %d - Valor: %u", pid_en_ejecucion, dir_inicial, valor_leido);
+	uint32_t valor_leido = (tamanio_a_leer == 1) ? (uint32_t)(*(uint8_t *)contenido_destino) : *(uint32_t *)contenido_destino;
+	log_info(logger, "PID: %d - Acción: LEER - Dirección Física: %d - Valor: %u", pid_en_ejecucion, dir_inicial_log, valor_leido);
 
 	return true;
 }
 
 bool mmu_escribir_memoria(int direccion_logica, int tamanio_a_escribir, void *contenido_a_escribir)
 {
-	int num_segmento = direccion_logica / (int)tamanio_maximo_segmento;
-	int desplazamiento_segmento = direccion_logica % (int)tamanio_maximo_segmento;
-
-	t_segmento_cpu *segmento = buscar_segmento(num_segmento);
-
-	if (segmento == NULL)
-	{
-		log_error(logger, "Segmento %d no encontrado para la dirección lógica %d", num_segmento, direccion_logica);
-		return false;
-	}
-
-	if ((desplazamiento_segmento + tamanio_a_escribir) > segmento->tamanio)
-	{
+	int direccion_fisica_global = traducir_y_validar_direccion(direccion_logica, tamanio_a_escribir);
+	if (direccion_fisica_global == -1) {
 		log_debug(logger, "SEG_FAULT en escritura. Dirección Lógica: %d", direccion_logica);
 		enviar_contexto_ejecucion(pid_en_ejecucion);
 		devolver_pid(pid_en_ejecucion, SEG_FAULT);
 		return false;
 	}
 
-	int direccion_fisica_global = segmento->base_fisica + desplazamiento_segmento;
+	int dir_inicial_log = direccion_fisica_global;
 	int bytes_restantes = tamanio_a_escribir;
 	int bytes_procesados = 0;
 
 	while (bytes_restantes > 0)
 	{
-		t_memory_stick *memory_stick = buscar_memory_stick(direccion_fisica_global);
+		t_memory_stick *ms = buscar_memory_stick(direccion_fisica_global);
+		if (ms == NULL) return false;
 
-		if (memory_stick == NULL)
-		{
-			log_error(logger, "Dirección Física %d fuera de rango de Memory Sticks", direccion_fisica_global);
-			return false;
-		}
-
-		int bytes_disponibles_en_ms = (memory_stick->tamanio + memory_stick->base_fisica_global) - direccion_fisica_global;
-
-		int bytes_a_escribir;
-		if (bytes_restantes < bytes_disponibles_en_ms)
-		{
-			bytes_a_escribir = bytes_restantes;
-		}
-		else
-		{
-			bytes_a_escribir = bytes_disponibles_en_ms;
-		}
+		int bytes_disponibles_en_ms = (ms->tamanio + ms->base_fisica_global) - direccion_fisica_global;
+		int bytes_a_escribir = (bytes_restantes < bytes_disponibles_en_ms) ? bytes_restantes : bytes_disponibles_en_ms;
 
 		void *fragmento_a_escribir = (uint8_t *)contenido_a_escribir + bytes_procesados;
-
-		int direccion_local = direccion_fisica_global - memory_stick->base_fisica_global;
-		bool escritura_exitosa = pedir_escritura_memory_stick(memory_stick->socket, direccion_local, bytes_a_escribir, fragmento_a_escribir);
-
-		if (!escritura_exitosa)
+		int direccion_local = direccion_fisica_global - ms->base_fisica_global;
+		
+		if (!pedir_escritura_memory_stick(ms->socket, direccion_local, bytes_a_escribir, fragmento_a_escribir))
 			return false;
 
 		bytes_restantes -= bytes_a_escribir;
@@ -561,15 +507,8 @@ bool mmu_escribir_memoria(int direccion_logica, int tamanio_a_escribir, void *co
 		bytes_procesados += bytes_a_escribir;
 	}
 
-	uint32_t valor_escrito = 0;
-	if (tamanio_a_escribir == 1) {
-		valor_escrito = (uint32_t)(*(uint8_t *)contenido_a_escribir);
-	} else if (tamanio_a_escribir == 4) {
-		valor_escrito = *(uint32_t *)contenido_a_escribir;
-	}
-
-	int dir_inicial = segmento->base_fisica + desplazamiento_segmento;
-	log_info(logger, "PID: %d - Acción: ESCRIBIR - Dirección Física: %d - Valor: %u", pid_en_ejecucion, dir_inicial, valor_escrito);
+	uint32_t valor_escrito = (tamanio_a_escribir == 1) ? (uint32_t)(*(uint8_t *)contenido_a_escribir) : *(uint32_t *)contenido_a_escribir;
+	log_info(logger, "PID: %d - Acción: ESCRIBIR - Dirección Física: %d - Valor: %u", pid_en_ejecucion, dir_inicial_log, valor_escrito);
 
 	return true;
 }
@@ -627,137 +566,110 @@ bool ejecutar_instruccion_copy_mem(char *registro_tamanio)
 }
 
 // -----------------------------------------SYSCALLS---------------------------------
-t_paquete *iniciar_paquete_syscall(int pid, cod_instruccion syscall) 
-{
-    t_paquete *paquete = crear_paquete(SYSCALL);
-    agregar_a_paquete(paquete, &syscall, sizeof(cod_instruccion));
-    agregar_a_paquete(paquete, &pid, sizeof(int));
-    return paquete;
+t_paquete *iniciar_paquete_syscall(int pid, cod_instruccion syscall) {
+	t_paquete *paquete = crear_paquete(SYSCALL);
+	agregar_a_paquete(paquete, &syscall, sizeof(cod_instruccion));
+	agregar_a_paquete(paquete, &pid, sizeof(int));
+	return paquete;
 }
 
-void enviar_syscall_mutex(int pid, cod_instruccion syscall, char *nombre_mutex) 
-{
-    t_paquete *paquete = iniciar_paquete_syscall(pid, syscall);
-    int tamanio_nombre = strlen(nombre_mutex) + 1;
-    
-    agregar_a_paquete(paquete, nombre_mutex, tamanio_nombre);
-    
-    enviar_paquete(paquete, conexion_kernel_scheduler);
-    eliminar_paquete(paquete);
+void enviar_syscall_mutex(int pid, cod_instruccion syscall, char *nombre_mutex) {
+	t_paquete *paquete = iniciar_paquete_syscall(pid, syscall);
+	agregar_a_paquete(paquete, nombre_mutex, strlen(nombre_mutex) + 1);
+	enviar_paquete(paquete, conexion_kernel_scheduler);
+	eliminar_paquete(paquete);
 }
 
-void enviar_syscall_mem_alloc(int pid, int id_segmento, int tamanio) 
-{
-    t_paquete *paquete = iniciar_paquete_syscall(pid, MEM_ALLOC);
-    
-    agregar_a_paquete(paquete, &id_segmento, sizeof(int));
-    agregar_a_paquete(paquete, &tamanio, sizeof(int));
-    
-    enviar_paquete(paquete, conexion_kernel_scheduler);
-    eliminar_paquete(paquete);
+void enviar_syscall_mem_alloc(int pid, int id_segmento, int tamanio) {
+	t_paquete *paquete = iniciar_paquete_syscall(pid, MEM_ALLOC);
+	agregar_a_paquete(paquete, &id_segmento, sizeof(int));
+	agregar_a_paquete(paquete, &tamanio, sizeof(int));
+	enviar_paquete(paquete, conexion_kernel_scheduler);
+	eliminar_paquete(paquete);
 }
 
-void enviar_syscall_mem_free(int pid, int id_segmento) 
-{
-    t_paquete *paquete = iniciar_paquete_syscall(pid, MEM_FREE);
-    
-    agregar_a_paquete(paquete, &id_segmento, sizeof(int));
-    
-    enviar_paquete(paquete, conexion_kernel_scheduler);
-    eliminar_paquete(paquete);
+void enviar_syscall_mem_free(int pid, int id_segmento) {
+	t_paquete *paquete = iniciar_paquete_syscall(pid, MEM_FREE);
+	agregar_a_paquete(paquete, &id_segmento, sizeof(int));
+	enviar_paquete(paquete, conexion_kernel_scheduler);
+	eliminar_paquete(paquete);
 }
 
-void enviar_syscall_sleep(int pid, int tiempo) 
-{
-    t_paquete *paquete = iniciar_paquete_syscall(pid, SLEEP);
-    
-    agregar_a_paquete(paquete, &tiempo, sizeof(int));
-    
-    enviar_paquete(paquete, conexion_kernel_scheduler);
-    eliminar_paquete(paquete);
+void enviar_syscall_sleep(int pid, int tiempo) {
+	t_paquete *paquete = iniciar_paquete_syscall(pid, SLEEP);
+	agregar_a_paquete(paquete, &tiempo, sizeof(int));
+	enviar_paquete(paquete, conexion_kernel_scheduler);
+	eliminar_paquete(paquete);
 }
 
-void enviar_syscall_io(int pid, cod_instruccion syscall, int direccion_fisica, int tamanio_io) 
-{
-    t_paquete *paquete = iniciar_paquete_syscall(pid, syscall);
-    
-    agregar_a_paquete(paquete, &direccion_fisica, sizeof(int));
-    agregar_a_paquete(paquete, &tamanio_io, sizeof(int));
-    
-    enviar_paquete(paquete, conexion_kernel_scheduler);
-    eliminar_paquete(paquete);
+void enviar_syscall_io(int pid, cod_instruccion syscall, int direccion_fisica, int tamanio_io) {
+	t_paquete *paquete = iniciar_paquete_syscall(pid, syscall);
+	agregar_a_paquete(paquete, &direccion_fisica, sizeof(int));
+	agregar_a_paquete(paquete, &tamanio_io, sizeof(int));
+	enviar_paquete(paquete, conexion_kernel_scheduler);
+	eliminar_paquete(paquete);
 }
 
-void enviar_syscall_init_proc(int pid, char* path_archivo, int prioridad) 
-{
-    t_paquete *paquete = iniciar_paquete_syscall(pid, INIT_PROC);
-    int tamanio_path_archivo = strlen(path_archivo) + 1;
-    
-    agregar_a_paquete(paquete, path_archivo, tamanio_path_archivo);
-    agregar_a_paquete(paquete, &prioridad, sizeof(int));
-    
-    enviar_paquete(paquete, conexion_kernel_scheduler);
-    eliminar_paquete(paquete);
+void enviar_syscall_init_proc(int pid, char* path_archivo, int prioridad) {
+	t_paquete *paquete = iniciar_paquete_syscall(pid, INIT_PROC);
+	agregar_a_paquete(paquete, path_archivo, strlen(path_archivo) + 1);
+	agregar_a_paquete(paquete, &prioridad, sizeof(int));
+	enviar_paquete(paquete, conexion_kernel_scheduler);
+	eliminar_paquete(paquete);
 }
 
-void enviar_syscall_exit(int pid) 
-{
-    t_paquete *paquete = iniciar_paquete_syscall(pid, EXIT);
-    
-    enviar_paquete(paquete, conexion_kernel_scheduler);
-    eliminar_paquete(paquete);
+void enviar_syscall_exit(int pid) {
+	t_paquete *paquete = iniciar_paquete_syscall(pid, EXIT);
+	enviar_paquete(paquete, conexion_kernel_scheduler);
+	eliminar_paquete(paquete);
 }
 
 void enviar_syscall(int pid, cod_instruccion syscall, char **instruccion_parseada)
 {
-    switch (syscall)
-    {
-    case MUTEX_CREATE:
-    case MUTEX_LOCK:
-    case MUTEX_UNLOCK:
-        enviar_syscall_mutex(pid, syscall, instruccion_parseada[1]);
-        break;
-        
-    case MEM_ALLOC:
-        enviar_syscall_mem_alloc(pid, atoi(instruccion_parseada[1]), atoi(instruccion_parseada[2]));
-        break;
-        
-    case MEM_FREE:
-        enviar_syscall_mem_free(pid, atoi(instruccion_parseada[1]));
-        break;
-        
-    case SLEEP:
-        enviar_syscall_sleep(pid, atoi(instruccion_parseada[1]));
-        break;
-        
-    case STDOUT:
-    case STDIN:
-    {
-        int direccion_logica = (int)leer_registro(instruccion_parseada[1]);
-        int tamanio_io = (int)leer_registro(instruccion_parseada[2]);
+	switch (syscall) {
+		case MUTEX_CREATE:
+		case MUTEX_LOCK:
+		case MUTEX_UNLOCK: 
+			enviar_syscall_mutex(pid, syscall, instruccion_parseada[1]);
+			break;
+		case MEM_ALLOC: 
+			enviar_syscall_mem_alloc(pid, atoi(instruccion_parseada[1]), atoi(instruccion_parseada[2])); 
+			break;
+		case MEM_FREE: 
+			enviar_syscall_mem_free(pid, atoi(instruccion_parseada[1])); 
+			break;
+		case SLEEP: 
+			enviar_syscall_sleep(pid, atoi(instruccion_parseada[1])); 
+			break;
+		case STDOUT:
+		case STDIN: 
+		{
+			int direccion_logica = (int)leer_registro(instruccion_parseada[1]);
+			int tamanio_io = (int)leer_registro(instruccion_parseada[2]);
+			int direccion_fisica = traducir_y_validar_direccion(direccion_logica, tamanio_io);
+			enviar_syscall_io(pid, syscall, direccion_fisica, tamanio_io);
+			break;
+		}
+		case INIT_PROC: 
+			enviar_syscall_init_proc(pid, instruccion_parseada[1], atoi(instruccion_parseada[2])); 
+			break;
+		case EXIT: 
+			enviar_syscall_exit(pid); 
+			break;
+		default: 
+			log_error(logger, "Syscall desconocida"); 
+			break;
+	}
+}
 
-        int num_segmento = direccion_logica / (int)tamanio_maximo_segmento;
-        int desplazamiento_segmento = direccion_logica % (int)tamanio_maximo_segmento;
-        t_segmento_cpu *segmento = buscar_segmento(num_segmento);
-        
-        int direccion_fisica = segmento->base_fisica + desplazamiento_segmento;
-
-        enviar_syscall_io(pid, syscall, direccion_fisica, tamanio_io);
-        break;
-    }
-    
-    case INIT_PROC:
-        enviar_syscall_init_proc(pid, instruccion_parseada[1], atoi(instruccion_parseada[2]));
-        break;
-        
-    case EXIT:
-        enviar_syscall_exit(pid);
-        break;
-        
-    default:
-        log_error(logger, "Syscall no reconocida para enviar: %d", syscall);
-        break;
-    }
+void procesar_salida_syscall(int pid, cod_instruccion instruccion_code, char **instruccion_parseada, bool *pc_modificado)
+{
+	if (!(*pc_modificado)) {
+		registros.pc++;
+		*pc_modificado = true;
+	}
+	enviar_contexto_ejecucion(pid);
+	enviar_syscall(pid, instruccion_code, instruccion_parseada);
 }
 
 void loggear_estado_registros(int pid)
@@ -924,76 +836,56 @@ bool etapa_execute_instruccion(char **instruccion_parseada, cod_instruccion inst
 		log_info(logger, "## PID: %d  - Ejecutando: %s", pid, nombre_instruccion);
 		break;
 	case SET:
-		log_info(logger, "## PID: %d  - Ejecutando: %s - %s %s", pid, nombre_instruccion, instruccion_parseada[1], instruccion_parseada[2]);
-		ejecutar_instruccion_set(instruccion_parseada[1], instruccion_parseada[2]);
-		break;
-	case MOV_IN:
-		log_info(logger, "## PID: %d  - Ejecutando: %s - %s", pid, nombre_instruccion, instruccion_parseada[1]);
-		seguir_ejecutando = ejecutar_instruccion_mov_in(instruccion_parseada[1]);
-		break;
-	case MOV_OUT:
-		log_info(logger, "## PID: %d  - Ejecutando: %s - %s", pid, nombre_instruccion, instruccion_parseada[1]);
-		seguir_ejecutando = ejecutar_instruccion_mov_out(instruccion_parseada[1]);
-		break;
 	case SUM:
-		log_info(logger, "## PID: %d  - Ejecutando: %s - %s %s", pid, nombre_instruccion, instruccion_parseada[1], instruccion_parseada[2]);
-		ejecutar_instruccion_sum(instruccion_parseada[1], instruccion_parseada[2]);
-		break;
 	case SUB:
-		log_info(logger, "## PID: %d  - Ejecutando: %s - %s %s", pid, nombre_instruccion, instruccion_parseada[1], instruccion_parseada[2]);
-		ejecutar_instruccion_sub(instruccion_parseada[1], instruccion_parseada[2]);
-		break;
 	case JNZ:
 		log_info(logger, "## PID: %d  - Ejecutando: %s - %s %s", pid, nombre_instruccion, instruccion_parseada[1], instruccion_parseada[2]);
-		*pc_modificado = ejecutar_instruccion_jnz(instruccion_parseada[1], instruccion_parseada[2]);
+		if (instruccion_code == SET) 
+			ejecutar_instruccion_set(instruccion_parseada[1], instruccion_parseada[2]);
+		else if (instruccion_code == SUM) 
+			ejecutar_instruccion_sum(instruccion_parseada[1], instruccion_parseada[2]);
+		else if (instruccion_code == SUB) 
+			ejecutar_instruccion_sub(instruccion_parseada[1], instruccion_parseada[2]);
+		else if (instruccion_code == JNZ) 
+			*pc_modificado = ejecutar_instruccion_jnz(instruccion_parseada[1], instruccion_parseada[2]);
 		break;
+	case MOV_IN:
+	case MOV_OUT:
 	case COPY_MEM:
 		log_info(logger, "## PID: %d  - Ejecutando: %s - %s", pid, nombre_instruccion, instruccion_parseada[1]);
-		seguir_ejecutando = ejecutar_instruccion_copy_mem(instruccion_parseada[1]);
+		if (instruccion_code == MOV_IN) 
+			seguir_ejecutando = ejecutar_instruccion_mov_in(instruccion_parseada[1]);
+		else if (instruccion_code == MOV_OUT) 
+			seguir_ejecutando = ejecutar_instruccion_mov_out(instruccion_parseada[1]);
+		else if (instruccion_code == COPY_MEM) 
+			seguir_ejecutando = ejecutar_instruccion_copy_mem(instruccion_parseada[1]);
 		break;
 
-	// Syscalls con 1 parámetro
 	case MUTEX_CREATE:
 	case MUTEX_LOCK:
 	case MUTEX_UNLOCK:
 	case MEM_FREE:
 	case SLEEP:
 		log_info(logger, "## PID: %d  - Ejecutando: %s - %s", pid, nombre_instruccion, instruccion_parseada[1]);
-		if (!(*pc_modificado)) {
-			registros.pc++;
-			*pc_modificado = true;
-		}
-		enviar_contexto_ejecucion(pid);
-		enviar_syscall(pid, instruccion_code, instruccion_parseada);
+		procesar_salida_syscall(pid, instruccion_code, instruccion_parseada, pc_modificado);
 		seguir_ejecutando = false;
 		break;
 
-	// Syscalls con 2 parámetros
 	case MEM_ALLOC:
 	case INIT_PROC:
 		log_info(logger, "## PID: %d  - Ejecutando: %s - %s %s", pid, nombre_instruccion, instruccion_parseada[1], instruccion_parseada[2]);
-		if (!(*pc_modificado)) {
-			registros.pc++;
-			*pc_modificado = true;
-		}
-		enviar_contexto_ejecucion(pid);
-		enviar_syscall(pid, instruccion_code, instruccion_parseada);
+		procesar_salida_syscall(pid, instruccion_code, instruccion_parseada, pc_modificado);
 		seguir_ejecutando = false;
 		break;
+
 	case STDOUT:
-	case STDIN:
+	case STDIN: 
+	{
 		log_info(logger, "## PID: %d  - Ejecutando: %s - %s %s", pid, nombre_instruccion, instruccion_parseada[1], instruccion_parseada[2]);
-		
 		int direccion_logica = (int)leer_registro(instruccion_parseada[1]);
 		int tamanio_io = (int)leer_registro(instruccion_parseada[2]);
-		int num_segmento = direccion_logica / (int)tamanio_maximo_segmento;
-		int desplazamiento_segmento = direccion_logica % (int)tamanio_maximo_segmento;
-		
-		t_segmento_cpu *segmento = buscar_segmento(num_segmento);
-		
-		// Validamos el SEG_FAULT acá mismo
-		if (segmento == NULL || (desplazamiento_segmento + tamanio_io) > segmento->tamanio)
-		{
+
+		if (traducir_y_validar_direccion(direccion_logica, tamanio_io) == -1) {
 			log_debug(logger, "SEG_FAULT en %s. Dirección Lógica: %d", nombre_instruccion, direccion_logica);
 			enviar_contexto_ejecucion(pid);
 			devolver_pid(pid, SEG_FAULT);
@@ -1001,29 +893,17 @@ bool etapa_execute_instruccion(char **instruccion_parseada, cod_instruccion inst
 			break;
 		}
 
-		if (!(*pc_modificado)) {
-			registros.pc++;
-			*pc_modificado = true;
-		}
-		enviar_contexto_ejecucion(pid);
-		enviar_syscall(pid, instruccion_code, instruccion_parseada);
+		procesar_salida_syscall(pid, instruccion_code, instruccion_parseada, pc_modificado);
 		seguir_ejecutando = false;
 		break;
-
-	// Syscalls sin parámetros
+	}
 	case EXIT:
 		log_info(logger, "## PID: %d  - Ejecutando: %s", pid, nombre_instruccion);
-		if (!(*pc_modificado)) {
-			registros.pc++;
-			*pc_modificado = true;
-		}
-		enviar_contexto_ejecucion(pid);
-		enviar_syscall(pid, instruccion_code, instruccion_parseada);
+		procesar_salida_syscall(pid, instruccion_code, instruccion_parseada, pc_modificado);
 		seguir_ejecutando = false;
 		break;
-	case ERROR:
 	default:
-		log_error(logger, "PID: %d - Instrucción desconocida o inválida", pid);
+		log_error(logger, "PID: %d - Instrucción desconocida", pid);
 		seguir_ejecutando = false;
 		break;
 	}

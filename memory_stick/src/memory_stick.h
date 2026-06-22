@@ -12,10 +12,20 @@ typedef struct {
     char origen[32];
 } t_args_conexion;
 
+
+// ---------------------------- FUNCIONES ----------------------------------
+// ---------------------------- INICIALIZACIÓN Y APAGADO ----------------------------
+void inicializar_memory_stick(char *archivo_config);
+void conectar_kernel_memory();
+void apagar_memory_stick();
+
+// ---------------------------- CONEXIONES Y SERVIDOR ----------------------------
+void esperar_conexiones(int server_fd);
+void *atender_peticiones(void* arg);
+void handshake(char *ip, char *puerto);
+void handshake_cpu(int conexion);
+
+// ---------------------------- OPERACIONES DE MEMORIA ----------------------------
 bool direccion_es_valida(uint32_t desplazamiento, uint32_t tamanio);
 void procesar_lectura(int conexion, char *origen);
 void procesar_escritura(int conexion, char *origen);
-void *atender_peticiones(void* arg);
-void esperar_conexiones(int server_fd);
-void handshake(char *ip, char *puerto);
-void handshake_cpu(int conexion);
