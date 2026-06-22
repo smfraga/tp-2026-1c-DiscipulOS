@@ -251,24 +251,28 @@ void *planificador_corto_plazo(void *arg)
 		eliminar_paquete(paquete_cpu);
 
 		// 6. Bifurcación de Algoritmos
-		if (strcmp(algoritmo_planificacion, "FIFO") == 0)
+		char *algoritmo_a_usar = algoritmo_planificacion;
+
+		if (strcmp(algoritmo_planificacion, "CMN") == 0)
 		{
-			// En FIFO, el hilo del PCP no hace nada más.
-			// Vuelve a empezar el while y deja que la CPU trabaje tranquila hasta que mande un IO o termine.
+			algoritmo_a_usar = algoritmos_cmn[proceso_a_ejecutar->prioridad];
 		}
-		else if (strcmp(algoritmo_planificacion, "RR") == 0)
+
+		if (strcmp(algoritmo_a_usar, "FIFO") == 0)
 		{
-			// Creamos la cajita en memoria dinámica para el hilo
+			// En FIFO no se lanza quantum
+		}
+		else if (strcmp(algoritmo_a_usar, "RR") == 0)
+		{
 			t_args_quantum *args_q = malloc(sizeof(t_args_quantum));
 			args_q->id_cpu = id_cpu;
 			args_q->socket_cpu = socket_cpu;
 			args_q->conexion_int = conexion_int;
 			args_q->pid_esperado = proceso_a_ejecutar->pid;
 
-			// Lanzamos el hilo policía del tiempo
 			pthread_t hilo_q;
 			pthread_create(&hilo_q, NULL, hilo_cronometro_rr, args_q);
-			pthread_detach(hilo_q); // Lo detachamos para que muera solo al terminar
+			pthread_detach(hilo_q);
 		}
 	}
 
@@ -452,15 +456,21 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 			// 4. Log obligatorio de la cátedra para el desalojo[cite: 7]
 			log_info(logger, "## (%d) - Desalojado por fin de quantum", proceso_desalojado->pid);
 
-			// 5. Cambiamos el estado y lo mandamos al fondo de la cola READY
 			proceso_desalojado->estado = READY;
-			pthread_mutex_lock(&mutex_estado_ready);
-			list_add(estado_ready, proceso_desalojado);
-			pthread_mutex_unlock(&mutex_estado_ready);
+			encolar_en_ready(proceso_desalojado, false);
 
-			// 6. ¡Tocamos la campana! Le avisamos al PCP que hay un proceso esperando
-			sem_post(&sem_ready);
+			break;
+		}
+		case DESALOJO_POR_PRIORIDAD:
+		{
+			paquete = recibir_paquete(conexion);
+			list_destroy_and_destroy_elements(paquete, free);
 
+			t_proceso *proceso_desalojado = liberar_cpu_y_obtener_proceso(id_cpu);
+			sem_post(&sem_cpus_libres);
+
+			proceso_desalojado->estado = READY;
+			encolar_en_ready(proceso_desalojado, false);
 			break;
 		}
 		case -1:
@@ -494,12 +504,11 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		proceso_creador->estado = READY;
 		log_info(logger, "## (%d) Pasa del estado EXEC al estado READY", proceso_creador->pid);
 
-		pthread_mutex_lock(&mutex_estado_ready);
-		list_add(estado_ready, proceso_creador);
-		pthread_mutex_unlock(&mutex_estado_ready);
+		// 1. Avisamos que la CPU se liberó para que otro la pueda agarrar
+		sem_post(&sem_cpus_libres);
 
-		sem_post(&sem_cpus_libres); // Avisa que la CPU se liberó
-		sem_post(&sem_ready);		// Avisa que hay un nuevo proceso listo en la cola (el padre)
+		// 2. Mandamos al proceso padre al enrutador (él se encarga del mutex y de sem_ready)
+		encolar_en_ready(proceso_creador, false);
 
 		list_destroy_and_destroy_elements(paquete, free);
 		break;
@@ -630,17 +639,14 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		// --- Lógica tipo INIT_PROC (Ceder CPU) ---
 		t_proceso *proceso_actual = liberar_cpu_y_obtener_proceso(id_cpu);
 
-		// ¡LIBERAMOS LA CPU PARA EL PCP!
+		// 1. ¡LIBERAMOS LA CPU PARA EL PCP!
 		sem_post(&sem_cpus_libres);
 
 		proceso_actual->estado = READY;
 		log_info(logger, "## (%d) Pasa del estado EXEC al estado READY", proceso_actual->pid);
 
-		pthread_mutex_lock(&mutex_estado_ready);
-		list_add(estado_ready, proceso_actual);
-		pthread_mutex_unlock(&mutex_estado_ready);
-
-		sem_post(&sem_ready); // Avisamos que el creador volvió a la fila
+		// 2. Mandamos al proceso al enrutador (él se encarga del mutex y de sem_ready)
+		encolar_en_ready(proceso_actual, false);
 
 		list_destroy_and_destroy_elements(paquete, free);
 		break;
@@ -684,17 +690,14 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 			// --- Lógica tipo INIT_PROC (Ceder CPU con la llave en mano) ---
 			liberar_cpu_y_obtener_proceso(id_cpu);
 
-			// ¡LIBERAMOS LA CPU PARA EL PCP!
+			// 1. ¡LIBERAMOS LA CPU PARA EL PCP!
 			sem_post(&sem_cpus_libres);
 
 			proceso_solicitante->estado = READY;
 			log_info(logger, "## (%d) Pasa del estado EXEC al estado READY", proceso_solicitante->pid);
 
-			pthread_mutex_lock(&mutex_estado_ready);
-			list_add(estado_ready, proceso_solicitante);
-			pthread_mutex_unlock(&mutex_estado_ready);
-
-			sem_post(&sem_ready);
+			// 2. Mandamos al proceso al enrutador (él se encarga del mutex y de sem_ready)
+			encolar_en_ready(proceso_solicitante, false);
 		}
 		else
 		{
@@ -712,6 +715,8 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 
 			proceso_solicitante->estado = BLOCK;
 			log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", proceso_solicitante->pid);
+
+			// Acá NO llamamos a encolar_en_ready porque el proceso se fue a dormir a BLOCK
 		}
 		list_destroy_and_destroy_elements(paquete, free);
 		break;
@@ -750,11 +755,8 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 				proximo_duenio->estado = READY;
 				log_info(logger, "## (%d) Pasa del estado BLOCK al estado READY", proximo_duenio->pid);
 
-				pthread_mutex_lock(&mutex_estado_ready);
-				list_add(estado_ready, proximo_duenio);
-				pthread_mutex_unlock(&mutex_estado_ready);
-
-				sem_post(&sem_ready); // Avisamos que despertamos a alguien
+				// 1. Mandamos al proceso despertado a su cola correspondiente
+				encolar_en_ready(proximo_duenio, false);
 			}
 			else
 			{
@@ -770,17 +772,14 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		// --- Lógica tipo INIT_PROC (Ceder CPU para el que liberó) ---
 		liberar_cpu_y_obtener_proceso(id_cpu);
 
-		// ¡LIBERAMOS LA CPU PARA EL PCP!
+		// 2. ¡LIBERAMOS LA CPU PARA EL PCP!
 		sem_post(&sem_cpus_libres);
 
 		proceso_liberador->estado = READY;
 		log_info(logger, "## (%d) Pasa del estado EXEC al estado READY", proceso_liberador->pid);
 
-		pthread_mutex_lock(&mutex_estado_ready);
-		list_add(estado_ready, proceso_liberador);
-		pthread_mutex_unlock(&mutex_estado_ready);
-
-		sem_post(&sem_ready); // Avisamos que el liberador volvió a la fila
+		// 3. Mandamos al proceso que liberó a su cola correspondiente
+		encolar_en_ready(proceso_liberador, false);
 
 		list_destroy_and_destroy_elements(paquete, free);
 		break;
@@ -848,7 +847,7 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 	case DESALOJO_POR_COMPACTACION:
 	{
 		// 1. Limpiamos el socket recibiendo el paquete (CPU te manda el PID adentro)
-		paquete = recibir_paquete(conexion);
+		t_list *paquete = recibir_paquete(conexion);
 		list_destroy_and_destroy_elements(paquete, free);
 
 		// 2. Desvinculamos al proceso de la butaca de la CPU
@@ -860,13 +859,9 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		proceso_desalojado->estado = READY;
 		log_info(logger, "## (%d) Pasa del estado EXEC al estado READY (Desalojo por Compactación)", proceso_desalojado->pid);
 
-		// 4. ATENCIÓN: Van al PRINCIPIO de la cola de READY por requerimiento de la cátedra
-		pthread_mutex_lock(&mutex_estado_ready);
-		list_add_in_index(estado_ready, 0, proceso_desalojado);
-		pthread_mutex_unlock(&mutex_estado_ready);
-
-		// 5. ¡Tocamos la campana! Le avisamos al PCP que hay un proceso esperando
-		sem_post(&sem_ready);
+		// 4. ATENCIÓN: Van al PRINCIPIO de la cola de READY
+		// Mandamos al proceso al enrutador con el flag en TRUE para que se cuele primero
+		encolar_en_ready(proceso_desalojado, true);
 
 		break;
 	}
@@ -1116,17 +1111,14 @@ void *escuchar_kernel_memory(void *arg)
 			}
 			pthread_mutex_unlock(&mutex_estado_susp_ready);
 
-			// 3. Si se extrajo correctamente, cambia de estado y va a la cola READY principal
+			// 3. Si se extrajo correctamente, cambia de estado y va a la cola READY
 			if (p != NULL)
 			{
 				p->estado = READY;
 				log_info(logger, "## (%d) Pasa del estado SUSP_READY al estado READY", p->pid);
 
-				pthread_mutex_lock(&mutex_estado_ready);
-				list_add(estado_ready, p);
-				pthread_mutex_unlock(&mutex_estado_ready);
-
-				sem_post(&sem_ready); // Avisamos al PCP
+				// Mandamos al proceso al enrutador (él se encarga del mutex y de sem_ready)
+				encolar_en_ready(p, false);
 			}
 
 			// Volvemos a evaluar la cola sin incrementar el índice ya que el elemento fue removido
@@ -1570,11 +1562,15 @@ t_proceso *obtener_siguiente_proceso_ready()
 	}
 	else if (strcmp(algoritmo_planificacion, "CMN") == 0)
 	{
-		// --- PRÓXIMAMENTE: LÓGICA COLAS MULTINIVEL ---
-		// Acá vas a tener que recorrer tu lista buscando el proceso con la prioridad
-		// más alta (0, 1, 2...), o si armas un array de colas, sacar de la cola correcta.
-		// Por ahora lo dejamos preparado:
-		// proceso_elegido = extraer_segun_prioridad(estado_ready);
+		// Barrido estricto: la cola 0 es la de mayor jerarquía
+		for (int i = 0; i < cantidad_colas_cmn; i++)
+		{
+			if (!list_is_empty(colas_cmn[i]))
+			{
+				proceso_elegido = list_remove(colas_cmn[i], 0);
+				break; // Encontramos al más prioritario, cortamos la búsqueda
+			}
+		}
 	}
 
 	pthread_mutex_unlock(&mutex_estado_ready);
@@ -1952,13 +1948,11 @@ void remover_proceso_de_lista_por_pid(t_list *lista, int pid)
 
 void gestionar_fin_de_io(t_proceso *proceso)
 {
-
 	pthread_mutex_lock(&mutex_estado_block);
 	pthread_mutex_lock(&mutex_estado_susp_block);
 
 	if (proceso->estado == BLOCK)
 	{
-
 		remover_proceso_de_lista_por_pid(estado_block, proceso->pid);
 
 		proceso->estado = READY;
@@ -1969,11 +1963,8 @@ void gestionar_fin_de_io(t_proceso *proceso)
 		pthread_mutex_unlock(&mutex_estado_susp_block);
 		pthread_mutex_unlock(&mutex_estado_block);
 
-		pthread_mutex_lock(&mutex_estado_ready);
-		list_add(estado_ready, proceso);
-		pthread_mutex_unlock(&mutex_estado_ready);
-
-		sem_post(&sem_ready);
+		// Mandamos al proceso al enrutador (él se encarga del mutex y de sem_ready)
+		encolar_en_ready(proceso, false);
 	}
 	else if (proceso->estado == SUSP_BLOCK)
 	{
@@ -2100,7 +2091,6 @@ void encolar_en_ready(t_proceso *proceso, bool al_principio)
 
 	if (strcmp(algoritmo_planificacion, "CMN") == 0)
 	{
-		// Validamos que no se planifiquen procesos con prioridad fuera de rango
 		if (proceso->prioridad >= 0 && proceso->prioridad < cantidad_colas_cmn)
 		{
 			if (al_principio)
@@ -2116,12 +2106,11 @@ void encolar_en_ready(t_proceso *proceso, bool al_principio)
 		{
 			log_error(logger, "Proceso PID %d descartado: Prioridad %d fuera de rango.", proceso->pid, proceso->prioridad);
 			pthread_mutex_unlock(&mutex_estado_ready);
-			return; // Evitamos encolar basura y corromper memoria
+			return;
 		}
 	}
 	else
 	{
-		// Comportamiento clásico para FIFO o RR
 		if (al_principio)
 		{
 			list_add_in_index(estado_ready, 0, proceso);
@@ -2134,6 +2123,44 @@ void encolar_en_ready(t_proceso *proceso, bool al_principio)
 
 	pthread_mutex_unlock(&mutex_estado_ready);
 
-	// Disparamos la campana al PCP una sola vez desde acá
-	sem_post(&sem_ready);
+	// --- LÓGICA DE DESALOJO ENTRE COLAS (PREEMPTION) ---
+	if (strcmp(algoritmo_planificacion, "CMN") == 0 && desalojo_habilitado && !al_principio)
+	{
+		pthread_mutex_lock(&mutex_lista_cpu);
+		conexion_cpu *cpu_a_desalojar = NULL;
+
+		// Buscamos la CPU ejecutando el proceso de menor jerarquía (numéricamente mayor)
+		for (int i = 0; i < list_size(lista_conexiones_cpu); i++)
+		{
+			conexion_cpu *cpu = list_get(lista_conexiones_cpu, i);
+			if (cpu->ocupada && cpu->proceso_actual != NULL && !cpu->esperando_respuesta_memoria)
+			{
+				if (cpu->proceso_actual->prioridad > proceso->prioridad)
+				{
+					if (cpu_a_desalojar == NULL || cpu->proceso_actual->prioridad > cpu_a_desalojar->proceso_actual->prioridad)
+					{
+						cpu_a_desalojar = cpu;
+					}
+				}
+			}
+		}
+
+		if (cpu_a_desalojar != NULL)
+		{
+			log_info(logger, "## (%d) Prioridad: %d Desalojado por cola más prioritaria por el proceso %d con prioridad %d",
+					 cpu_a_desalojar->proceso_actual->pid, cpu_a_desalojar->proceso_actual->prioridad,
+					 proceso->pid, proceso->prioridad);
+
+			t_paquete *paquete_int = crear_paquete(INTERRUPCION);
+			agregar_a_paquete(paquete_int, &(cpu_a_desalojar->proceso_actual->pid), sizeof(int));
+			op_code motivo = DESALOJO_POR_PRIORIDAD;
+			agregar_a_paquete(paquete_int, &motivo, sizeof(op_code));
+
+			enviar_paquete(paquete_int, cpu_a_desalojar->conexion_int);
+			eliminar_paquete(paquete_int);
+		}
+		pthread_mutex_unlock(&mutex_lista_cpu);
+	}
+
+	sem_post(&sem_ready); // Un solo campanazo universal
 }
