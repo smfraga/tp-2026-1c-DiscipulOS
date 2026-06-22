@@ -1389,6 +1389,9 @@ void *atender_memory_stick(void *conexion)
 	ms->ip = ip;
 	ms->puerto = puerto;
 	ms->buffer_lectura = NULL;
+	
+	sem_init(&ms->sem_lectura, 0, 0);
+	sem_init(&ms->sem_escritura, 0, 0);
 
 	pthread_mutex_init(&ms->mutex_ms, NULL);
 
@@ -1436,16 +1439,27 @@ void recibir_operaciones_ms(t_memory_stick *ms)
 				list_destroy_and_destroy_elements(paquete_recibido, free);
 
 				ms->buffer_lectura = contenido;
-				sem_post(ms->sem_lectura);
+				sem_post(&ms->sem_lectura);
 				
 				break;
 			}
 			case CONFIRMACION_ESCRITURA:
-				sem_post(ms->sem_escritura);
+				sem_post(&ms->sem_escritura);
 				break;
 			default:
 				notificar_memoria_corrupta();
 				log_warning(logger, "Memory stick %d se ha desconectado", ms->id);
+
+				sem_destroy(&ms->sem_lectura);
+				sem_destroy(&ms->sem_escritura);
+				
+				pthread_mutex_destroy(&ms->mutex_ms);
+				
+				free(ms->ip);
+				free(ms->puerto);
+				free(ms->buffer_lectura);
+				free(ms);
+
 				break;
 		}
 	}
