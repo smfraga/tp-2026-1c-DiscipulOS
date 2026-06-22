@@ -399,7 +399,7 @@ char *leer_contenido(int direccion_fisica, int tamanio_leer)
 
 		pthread_mutex_lock(&ms_elegido->mutex_ms);
 
-		void *contenido = pedir_lectura_memory_stick(ms_elegido->conexion, dir_local, bytes_leer);
+		void *contenido = pedir_lectura_memory_stick(ms_elegido, dir_local, bytes_leer);
 		if (contenido != NULL)
 		{
 			memcpy(buffer_final + offset_buffer_final, contenido, bytes_leer);
@@ -484,7 +484,7 @@ void escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos)
 		}
 
 		pthread_mutex_lock(&ms_elegido->mutex_ms);
-		pedir_escritura_memory_stick(ms_elegido->conexion, dir_local, bytes_escribir, datos + offset_buffer_origen);
+		pedir_escritura_memory_stick(ms_elegido, dir_local, bytes_escribir, datos + offset_buffer_origen);
 		pthread_mutex_unlock(&ms_elegido->mutex_ms);
 
 		bytes_restantes_escribir -= bytes_escribir;
@@ -1550,7 +1550,7 @@ int obtener_tamanio_total_ms()
 	return total;
 }
 
-void *pedir_lectura_memory_stick(int socket_ms, int direccion_fisica, int tamanio)
+void *pedir_lectura_memory_stick(t_memory_stick *ms, int direccion_fisica, int tamanio)
 {
 	t_paquete *paquete = crear_paquete(SOLICITUD_LECTURA_MEMORIA);
 	agregar_a_paquete(paquete, &direccion_fisica, sizeof(int));
@@ -1558,7 +1558,7 @@ void *pedir_lectura_memory_stick(int socket_ms, int direccion_fisica, int tamani
 
 	pthread_mutex_lock(&ms->mutex_ms);
 
-	enviar_paquete(paquete, socket_ms);
+	enviar_paquete(paquete, ms->conexion);
 	eliminar_paquete(paquete);
 
 	sem_wait(&ms->sem_lectura);
@@ -1569,13 +1569,13 @@ void *pedir_lectura_memory_stick(int socket_ms, int direccion_fisica, int tamani
 	return contenido;
 }
 
-bool pedir_escritura_memory_stick(int socket_ms, int direccion_fisica, int tamanio, void *contenido)
+bool pedir_escritura_memory_stick(t_memory_stick *ms, int direccion_fisica, int tamanio, void *contenido)
 {
 	t_paquete *paquete = crear_paquete(SOLICITUD_ESCRITURA_MEMORIA);
 	agregar_a_paquete(paquete, &direccion_fisica, sizeof(int));
 	agregar_a_paquete(paquete, &tamanio, sizeof(int));
 	agregar_a_paquete(paquete, contenido, tamanio);
-	enviar_paquete(paquete, socket_ms);
+	enviar_paquete(paquete, ms->conexion);
 	eliminar_paquete(paquete);
 
 	sem_wait(&ms->sem_escritura);

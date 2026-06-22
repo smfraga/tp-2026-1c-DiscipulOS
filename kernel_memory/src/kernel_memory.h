@@ -102,8 +102,8 @@ int obtener_direccion_fisica();
 void notificar_memoria_corrupta();
 int obtener_tamanio_total_ms();
 void recibir_operaciones_ms(t_memory_stick *ms);
-void *pedir_lectura_memory_stick(int socket_ms, int direccion_fisica, int tamanio);
-bool pedir_escritura_memory_stick(int socket_ms, int direccion_fisica, int tamanio, void *contenido);
+void *pedir_lectura_memory_stick(t_memory_stick *ms, int direccion_fisica, int tamanio);
+bool pedir_escritura_memory_stick(t_memory_stick *ms, int direccion_fisica, int tamanio, void *contenido);
 
 /*---------------------------------------------------SWAP-------------------------------------------------------------*/
 void *atender_swap(void *arg);
