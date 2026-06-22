@@ -1146,3 +1146,52 @@ void ciclo_principal()
 		}
 	}
 }
+
+void *pedir_lectura_memory_stick(int socket_ms, int direccion_fisica, int tamanio)
+{
+	t_paquete *paquete = crear_paquete(SOLICITUD_LECTURA_MEMORIA);
+	agregar_a_paquete(paquete, &direccion_fisica, sizeof(int));
+	agregar_a_paquete(paquete, &tamanio, sizeof(int));
+	enviar_paquete(paquete, socket_ms);
+	eliminar_paquete(paquete);
+
+	int cod_op = recibir_operacion(socket_ms);
+	if (cod_op == CONFIRMACION_LECTURA)
+	{
+		t_list *paquete_recibido = recibir_paquete(socket_ms);
+		char *contenido_recibido = (char *)list_get(paquete_recibido, 0);
+		int tamanio_recibido = *(int *)list_get(paquete_recibido, 1);
+		
+		char *contenido = malloc(tamanio_recibido);
+		memcpy(contenido, contenido_recibido, tamanio_recibido);
+		
+		list_destroy_and_destroy_elements(paquete_recibido, free);
+		return contenido;
+	}
+	else
+	{
+		log_error(logger, "Error al recibir respuesta de lectura de Memory Stick. OpCode recibido: %d", cod_op);
+		return NULL;
+	}
+}
+
+bool pedir_escritura_memory_stick(int socket_ms, int direccion_fisica, int tamanio, void *contenido)
+{
+	t_paquete *paquete = crear_paquete(SOLICITUD_ESCRITURA_MEMORIA);
+	agregar_a_paquete(paquete, &direccion_fisica, sizeof(int));
+	agregar_a_paquete(paquete, &tamanio, sizeof(int));
+	agregar_a_paquete(paquete, contenido, tamanio);
+	enviar_paquete(paquete, socket_ms);
+	eliminar_paquete(paquete);
+
+	int cod_op = recibir_operacion(socket_ms);
+	if (cod_op == CONFIRMACION_ESCRITURA)
+	{
+		return true;
+	}
+	else
+	{
+		log_error(logger, "Error al recibir respuesta de escritura de Memory Stick. OpCode recibido: %d", cod_op);
+		return false;
+	}
+}
