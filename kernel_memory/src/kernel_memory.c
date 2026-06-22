@@ -1441,7 +1441,6 @@ void recibir_operaciones_ms(t_memory_stick *ms)
 				ms->buffer_lectura = contenido;
 				sem_post(&ms->sem_lectura);
 				
-				break;
 			}
 			case CONFIRMACION_ESCRITURA:
 				sem_post(&ms->sem_escritura);
@@ -1460,7 +1459,8 @@ void recibir_operaciones_ms(t_memory_stick *ms)
 				free(ms->buffer_lectura);
 				free(ms);
 
-				break;
+				close(conexion_ms);
+				return;
 		}
 	}
 }

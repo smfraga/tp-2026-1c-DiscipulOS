@@ -117,11 +117,6 @@ void procesar_escritura(int conexion, char *origen)
 	pthread_mutex_unlock(&mutex_memoria);
 	log_info(logger, "## Escritura de %d bytes", tamanio_a_escribir);
 
-	// t_paquete *respuesta = crear_paquete(CONFIRMACION_ESCRITURA);
-	// enviar_paquete(respuesta, conexion);
-	// eliminar_paquete(respuesta);
-
-	// Codigo nuevo
 	int op_code = CONFIRMACION_ESCRITURA;
 	send(conexion, &op_code, sizeof(int), 0);
 
@@ -151,10 +146,10 @@ void *atender_peticiones(void *arg)
             handshake_cpu(socket_cliente);
             break;
         case SOLICITUD_LECTURA_MEMORIA:
-            procesar_lectura(socket_cliente, origen); // Pasamos el origen
+            procesar_lectura(socket_cliente, origen);
             break;
         case SOLICITUD_ESCRITURA_MEMORIA:
-            procesar_escritura(socket_cliente, origen); // Pasamos el origen
+            procesar_escritura(socket_cliente, origen);
             break;
         default:
             log_warning(logger, "[%s] Operación desconocida recibida: %d", origen, cod_op);
