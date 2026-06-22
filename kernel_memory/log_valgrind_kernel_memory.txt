@@ -1,0 +1,6 @@
+==4608== Memcheck, a memory error detector
+==4608== Copyright (C) 2002-2017, and GNU GPL'd, by Julian Seward et al.
+==4608== Using Valgrind-3.18.1 and LibVEX; rerun with -h for copyright info
+==4608== Command: ./bin/kernel_memory src/kernel_memory.config
+==4608== Parent PID: 1767
+==4608== 

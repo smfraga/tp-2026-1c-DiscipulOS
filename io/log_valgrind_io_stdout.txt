@@ -1,0 +1,6 @@
+==4619== Memcheck, a memory error detector
+==4619== Copyright (C) 2002-2017, and GNU GPL'd, by Julian Seward et al.
+==4619== Using Valgrind-3.18.1 and LibVEX; rerun with -h for copyright info
+==4619== Command: ./bin/io src/io.config STDOUT
+==4619== Parent PID: 3401
+==4619== 

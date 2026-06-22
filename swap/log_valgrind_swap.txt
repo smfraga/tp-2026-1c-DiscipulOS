@@ -1,0 +1,6 @@
+==4623== Memcheck, a memory error detector
+==4623== Copyright (C) 2002-2017, and GNU GPL'd, by Julian Seward et al.
+==4623== Using Valgrind-3.18.1 and LibVEX; rerun with -h for copyright info
+==4623== Command: ./bin/swap src/swap.config
+==4623== Parent PID: 3421
+==4623== 

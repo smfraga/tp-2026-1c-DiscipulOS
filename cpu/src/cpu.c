@@ -504,7 +504,9 @@ t_segmento_cpu *buscar_segmento(int num_segmento)
 		if (segmento->id == num_segmento)
 		{
 			pthread_mutex_unlock(&mutex_tabla_segmentos);
+			log_debug(logger, "Recibi el segmento %d", segmento->id);
 			return segmento;
+			log_debug(logger, "Recibi el segmento %d", segmento->id);
 		}
 	}
 	pthread_mutex_unlock(&mutex_tabla_segmentos);

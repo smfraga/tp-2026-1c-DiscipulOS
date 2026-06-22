@@ -1,0 +1,6 @@
+==4614== Memcheck, a memory error detector
+==4614== Copyright (C) 2002-2017, and GNU GPL'd, by Julian Seward et al.
+==4614== Using Valgrind-3.18.1 and LibVEX; rerun with -h for copyright info
+==4614== Command: ./bin/memory_stick src/memory_stick.config 256
+==4614== Parent PID: 2882
+==4614== 
