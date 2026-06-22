@@ -91,6 +91,7 @@ typedef enum
     
     FINALIZAR_PROCESO,
     AUMENTO_MEMORIA,
+    DESALOJO_POR_PRIORIDAD
 
 } op_code;
 
