@@ -464,14 +464,14 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 			// 2. Desvinculamos al proceso de la butaca de la CPU
 			t_proceso *proceso_desalojado = liberar_cpu_y_obtener_proceso(id_cpu);
 
-			// 3. ¡Habilitamos la CPU para el próximo cliente!
-			sem_post(&sem_cpus_libres);
-
-			// 4. Log obligatorio de la cátedra para el desalojo[cite: 7]
+			// 3. Log obligatorio de la cátedra para el desalojo[cite: 7]
 			log_info(logger, "## (%d) - Desalojado por fin de quantum", proceso_desalojado->pid);
 
 			proceso_desalojado->estado = READY;
 			encolar_en_ready(proceso_desalojado, false);
+
+			// 4. ¡Habilitamos la CPU para el próximo cliente!
+			sem_post(&sem_cpus_libres);
 
 			break;
 		}
@@ -481,10 +481,11 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 			list_destroy_and_destroy_elements(paquete, free);
 
 			t_proceso *proceso_desalojado = liberar_cpu_y_obtener_proceso(id_cpu);
-			sem_post(&sem_cpus_libres);
 
 			proceso_desalojado->estado = READY;
 			encolar_en_ready(proceso_desalojado, false);
+
+			sem_post(&sem_cpus_libres);
 			break;
 		}
 		case -1:
@@ -518,11 +519,11 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		proceso_creador->estado = READY;
 		log_info(logger, "## (%d) Pasa del estado EXEC al estado READY", proceso_creador->pid);
 
-		// 1. Avisamos que la CPU se liberó para que otro la pueda agarrar
-		sem_post(&sem_cpus_libres);
-
-		// 2. Mandamos al proceso padre al enrutador (él se encarga del mutex y de sem_ready)
+		// 1. Mandamos al proceso padre al enrutador (él se encarga del mutex y de sem_ready)
 		encolar_en_ready(proceso_creador, false);
+
+		// 2. Avisamos que la CPU se liberó para que otro la pueda agarrar
+		sem_post(&sem_cpus_libres);
 
 		list_destroy_and_destroy_elements(paquete, free);
 		break;
@@ -653,14 +654,14 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		// --- Lógica tipo INIT_PROC (Ceder CPU) ---
 		t_proceso *proceso_actual = liberar_cpu_y_obtener_proceso(id_cpu);
 
-		// 1. ¡LIBERAMOS LA CPU PARA EL PCP!
-		sem_post(&sem_cpus_libres);
-
 		proceso_actual->estado = READY;
 		log_info(logger, "## (%d) Pasa del estado EXEC al estado READY", proceso_actual->pid);
 
-		// 2. Mandamos al proceso al enrutador (él se encarga del mutex y de sem_ready)
+		// 1. Mandamos al proceso al enrutador (él se encarga del mutex y de sem_ready)
 		encolar_en_ready(proceso_actual, false);
+
+		// 2. ¡LIBERAMOS LA CPU PARA EL PCP!
+		sem_post(&sem_cpus_libres);
 
 		list_destroy_and_destroy_elements(paquete, free);
 		break;
@@ -704,14 +705,14 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 			// --- Lógica tipo INIT_PROC (Ceder CPU con la llave en mano) ---
 			liberar_cpu_y_obtener_proceso(id_cpu);
 
-			// 1. ¡LIBERAMOS LA CPU PARA EL PCP!
-			sem_post(&sem_cpus_libres);
-
 			proceso_solicitante->estado = READY;
 			log_info(logger, "## (%d) Pasa del estado EXEC al estado READY", proceso_solicitante->pid);
 
-			// 2. Mandamos al proceso al enrutador (él se encarga del mutex y de sem_ready)
+			// 1. Mandamos al proceso al enrutador (él se encarga del mutex y de sem_ready)
 			encolar_en_ready(proceso_solicitante, false);
+
+			// 2. ¡LIBERAMOS LA CPU PARA EL PCP!
+			sem_post(&sem_cpus_libres);
 		}
 		else
 		{
@@ -723,9 +724,6 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 
 			// Lo sacamos de la CPU y cambiamos a BLOCK
 			liberar_cpu_y_obtener_proceso(id_cpu);
-
-			// ¡LIBERAMOS LA CPU PARA EL PCP!
-			sem_post(&sem_cpus_libres);
 
 			proceso_solicitante->estado = BLOCK;
 			log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", proceso_solicitante->pid);
@@ -739,6 +737,11 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 			// Pasamos el proceso_solicitante al cronómetro como argumento
 			pthread_create(&hilo_suspension, NULL, hilo_cronometro_suspension, proceso_solicitante);
 			pthread_detach(hilo_suspension);
+
+			// ¡LIBERAMOS LA CPU PARA EL PCP!
+			sem_post(&sem_cpus_libres);
+
+			// Acá NO llamamos a encolar_en_ready porque el proceso se fue a dormir a BLOCK
 		}
 		list_destroy_and_destroy_elements(paquete, free);
 		break;
@@ -828,14 +831,14 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		// --- Lógica tipo INIT_PROC (Ceder CPU para el que liberó) ---
 		liberar_cpu_y_obtener_proceso(id_cpu);
 
-		// 2. ¡LIBERAMOS LA CPU PARA EL PCP!
-		sem_post(&sem_cpus_libres);
-
 		proceso_liberador->estado = READY;
 		log_info(logger, "## (%d) Pasa del estado EXEC al estado READY", proceso_liberador->pid);
 
-		// 3. Mandamos al proceso que liberó a su cola correspondiente
+		// 2. Mandamos al proceso que liberó a su cola correspondiente
 		encolar_en_ready(proceso_liberador, false);
+
+		// 3. ¡LIBERAMOS LA CPU PARA EL PCP!
+		sem_post(&sem_cpus_libres);
 
 		list_destroy_and_destroy_elements(paquete, free);
 		break;
@@ -909,15 +912,15 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		// 2. Desvinculamos al proceso de la butaca de la CPU
 		t_proceso *proceso_desalojado = liberar_cpu_y_obtener_proceso(id_cpu);
 
-		// 3. ¡Habilitamos la CPU para el próximo cliente y destrabamos el hilo de compactación!
-		sem_post(&sem_cpus_libres);
-
 		proceso_desalojado->estado = READY;
 		log_info(logger, "## (%d) Pasa del estado EXEC al estado READY (Desalojo por Compactación)", proceso_desalojado->pid);
 
-		// 4. ATENCIÓN: Van al PRINCIPIO de la cola de READY
+		// 3. ATENCIÓN: Van al PRINCIPIO de la cola de READY
 		// Mandamos al proceso al enrutador con el flag en TRUE para que se cuele primero
 		encolar_en_ready(proceso_desalojado, true);
+
+		// 4. ¡Habilitamos la CPU para el próximo cliente y destrabamos el hilo de compactación!
+		sem_post(&sem_cpus_libres);
 
 		break;
 	}

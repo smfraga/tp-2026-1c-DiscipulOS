@@ -115,7 +115,7 @@ void esperar_conexiones(int server_fd, int server_nuevos_memory_sticks_fd)
 			int cod_op_ms = recibir_operacion(*conexion_ms_cpu);
 			if (cod_op_ms != HANDSHAKE_CPU)
 			{
-				log_error(logger, "No se recibio handshake en el canal de nuevos memory sticks");
+				log_warning(logger, "No se recibio handshake en el canal de nuevos memory sticks");
 				close(*conexion_ms_cpu);
 				free(conexion_ms_cpu);
 				return;
@@ -155,7 +155,7 @@ void esperar_conexiones(int server_fd, int server_nuevos_memory_sticks_fd)
 			break;
 
 		default:
-			log_error(logger, "No se recibio un handshake");
+			log_warning(logger, "No se recibio un handshake");
 			close(*conexion);
 			free(conexion);
 			continue;
@@ -224,7 +224,7 @@ void recibir_operaciones_ks()
 			break;
 
 		default:
-			log_error(logger, "KS se ha desconectado");
+			log_warning(logger, "KS se ha desconectado");
 			close(conexion_ks);
 			return;
 		}
@@ -289,7 +289,7 @@ t_list *cargar_instrucciones(char *ruta_completa)
 	FILE *archivo = fopen(ruta_completa, "r");
 	if (archivo == NULL)
 	{
-		log_error(logger, "No se pudo abrir el archivo %s", ruta_completa);
+		log_warning(logger, "No se pudo abrir el archivo %s", ruta_completa);
 		return NULL;
 	}
 
@@ -376,7 +376,7 @@ char *leer_contenido(int direccion_fisica, int tamanio_leer)
 		t_memory_stick *ms_elegido = obtener_memory_stick(dir_actual);
 		if (ms_elegido == NULL)
 		{
-			log_error(logger, "No se encontro ningun memory stick con la dir. fisica: %d", dir_actual);
+			log_warning(logger, "No se encontro ningun memory stick con la dir. fisica: %d", dir_actual);
 			free(buffer_final);
 			return NULL;
 		}
@@ -399,7 +399,7 @@ char *leer_contenido(int direccion_fisica, int tamanio_leer)
 
 		pthread_mutex_lock(&ms_elegido->mutex_ms);
 
-		void *contenido = pedir_lectura_memory_stick(ms_elegido->conexion, dir_local, bytes_leer);
+		void *contenido = pedir_lectura_memory_stick(ms_elegido, dir_local, bytes_leer);
 		if (contenido != NULL)
 		{
 			memcpy(buffer_final + offset_buffer_final, contenido, bytes_leer);
@@ -484,7 +484,7 @@ void escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos)
 		}
 
 		pthread_mutex_lock(&ms_elegido->mutex_ms);
-		pedir_escritura_memory_stick(ms_elegido->conexion, dir_local, bytes_escribir, datos + offset_buffer_origen);
+		pedir_escritura_memory_stick(ms_elegido, dir_local, bytes_escribir, datos + offset_buffer_origen);
 		pthread_mutex_unlock(&ms_elegido->mutex_ms);
 
 		bytes_restantes_escribir -= bytes_escribir;
@@ -1024,7 +1024,7 @@ void des_suspender_proceso()
 		agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
 		enviar_paquete(nuevo_paquete, conexion_ks);
 
-		log_error(logger, "No hay espacion para des-suspender el proceso %d", pid);
+		log_warning(logger, "No hay espacion para des-suspender el proceso %d", pid);
 
 		eliminar_paquete(nuevo_paquete);
 		list_destroy_and_destroy_elements(paquete, free);
@@ -1273,7 +1273,7 @@ void recibir_operaciones_cpu(int conexion)
 			break;
 
 		default:
-			log_error(logger, "CPU se ha desconectado");
+			log_warning(logger, "CPU se ha desconectado");
 			close(conexion);
 			return;
 		}
@@ -1357,7 +1357,7 @@ t_proceso *obtener_proceso(int pid)
 			return proceso;
 		}
 	}
-	log_error(logger, "Proceso PID: %d no encontrado", pid);
+	log_warning(logger, "Proceso PID: %d no encontrado", pid);
 	pthread_mutex_unlock(&mutex_lista_procesos);
 	return NULL;
 }
@@ -1389,6 +1389,9 @@ void *atender_memory_stick(void *conexion)
 	ms->ip = ip;
 	ms->puerto = puerto;
 	ms->buffer_lectura = NULL;
+	
+	sem_init(&ms->sem_lectura, 0, 0);
+	sem_init(&ms->sem_escritura, 0, 0);
 
 	pthread_mutex_init(&ms->mutex_ms, NULL);
 
@@ -1408,10 +1411,58 @@ void *atender_memory_stick(void *conexion)
 
 	log_info(logger, "## Memory Stick de %d bytes Conectada", tamanio);
 
+	recibir_operaciones_ms(ms);
+
 	list_destroy_and_destroy_elements(datos_memory_stick, free);
 	free(conexion);
 
 	return NULL;
+}
+
+void recibir_operaciones_ms(t_memory_stick *ms)
+{
+	int conexion_ms = ms->conexion;
+	while(1)
+	{
+		int cod_op = recibir_operacion(conexion_ms);
+		switch(cod_op)
+		{
+			case CONFIRMACION_LECTURA:
+			{
+				t_list *paquete_recibido = recibir_paquete(conexion_ms);
+				char *contenido_recibido = (char *)list_get(paquete_recibido, 0);
+				int tamanio_recibido = *(int *)list_get(paquete_recibido, 1);
+		
+				char *contenido = malloc(tamanio_recibido);
+				memcpy(contenido, contenido_recibido, tamanio_recibido);
+		
+				list_destroy_and_destroy_elements(paquete_recibido, free);
+
+				ms->buffer_lectura = contenido;
+				sem_post(&ms->sem_lectura);
+				
+			}
+			case CONFIRMACION_ESCRITURA:
+				sem_post(&ms->sem_escritura);
+				break;
+			default:
+				notificar_memoria_corrupta();
+				log_warning(logger, "Memory stick %d se ha desconectado", ms->id);
+
+				sem_destroy(&ms->sem_lectura);
+				sem_destroy(&ms->sem_escritura);
+				
+				pthread_mutex_destroy(&ms->mutex_ms);
+				
+				free(ms->ip);
+				free(ms->puerto);
+				free(ms->buffer_lectura);
+				free(ms);
+
+				close(conexion_ms);
+				return;
+		}
+	}
 }
 
 void notificar_aumento_memoria()
@@ -1499,6 +1550,37 @@ int obtener_tamanio_total_ms()
 	return total;
 }
 
+void *pedir_lectura_memory_stick(t_memory_stick *ms, int direccion_fisica, int tamanio)
+{
+	t_paquete *paquete = crear_paquete(SOLICITUD_LECTURA_MEMORIA);
+	agregar_a_paquete(paquete, &direccion_fisica, sizeof(int));
+	agregar_a_paquete(paquete, &tamanio, sizeof(int));
+
+
+	enviar_paquete(paquete, ms->conexion);
+	eliminar_paquete(paquete);
+
+	sem_wait(&ms->sem_lectura);
+	char *contenido = ms->buffer_lectura;
+	
+
+	return contenido;
+}
+
+bool pedir_escritura_memory_stick(t_memory_stick *ms, int direccion_fisica, int tamanio, void *contenido)
+{
+	t_paquete *paquete = crear_paquete(SOLICITUD_ESCRITURA_MEMORIA);
+	agregar_a_paquete(paquete, &direccion_fisica, sizeof(int));
+	agregar_a_paquete(paquete, &tamanio, sizeof(int));
+	agregar_a_paquete(paquete, contenido, tamanio);
+	enviar_paquete(paquete, ms->conexion);
+	eliminar_paquete(paquete);
+
+	sem_wait(&ms->sem_escritura);
+
+	return true;
+}
+
 /*---------------------------------------------------SWAP-------------------------------------------------------------*/
 
 void *atender_swap(void *arg)
@@ -1550,7 +1632,7 @@ void recibir_operaciones_swap()
 			break;
 		}
 		default:
-			log_error(logger, "SWAP se ha desconectado");
+			log_warning(logger, "SWAP se ha desconectado");
 			close(conexion_swap);
 			return;
 			break;

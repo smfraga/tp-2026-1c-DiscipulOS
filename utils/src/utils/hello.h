@@ -211,8 +211,4 @@ void error_log_level(char *nivel_str);
 t_config *procesar_config(char *archivo_config);
 t_log_level procesar_log_level(t_config *config);
 
-/*-------------------------------- MEMORY STICK I/O ----------------------------------*/
-void *pedir_lectura_memory_stick(int socket_ms, int direccion_fisica, int tamanio);
-bool pedir_escritura_memory_stick(int socket_ms, int direccion_fisica, int tamanio, void *contenido);
-
 #endif

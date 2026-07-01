@@ -1,0 +1,6 @@
+==14286== Memcheck, a memory error detector
+==14286== Copyright (C) 2002-2017, and GNU GPL'd, by Julian Seward et al.
+==14286== Using Valgrind-3.18.1 and LibVEX; rerun with -h for copyright info
+==14286== Command: ./bin/io src/io.config STDIN
+==14286== Parent PID: 7495
+==14286== 
