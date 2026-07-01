@@ -33,7 +33,7 @@ extern t_list *estado_susp_ready;
 extern pthread_mutex_t mutex_estado_block;
 extern pthread_mutex_t mutex_estado_susp_block;
 extern pthread_mutex_t mutex_estado_susp_ready;
-extern t_list* lista_mutex;
+extern t_list *lista_mutex;
 extern pthread_mutex_t mutex_lista_mutex;
 
 extern int indice_des_suspension;
@@ -44,6 +44,9 @@ extern t_list **colas_cmn;
 extern char **algoritmos_cmn;
 extern int cantidad_colas_cmn;
 extern bool desalojo_habilitado;
+
+extern t_list *lista_procesos;
+extern pthread_mutex_t mutex_lista_procesos;
 
 typedef struct
 {
@@ -76,6 +79,7 @@ typedef struct
     int prioridad;
     t_estado_proc estado;
     int ticket_suspension;
+    int prioridad_original;
 } t_proceso;
 
 typedef struct
@@ -85,7 +89,7 @@ typedef struct
     int tiempo_sleep;
     uint32_t direccion_fisica;
     int tamanio;
-    char* texto_a_imprimir;
+    char *texto_a_imprimir;
 } t_peticion_io;
 
 typedef struct
@@ -113,15 +117,15 @@ typedef struct
     int *conexion_int;
 } args_con_cpu;
 
-typedef struct {
-    char* nombre;
-    int owner_pid;          
-    t_queue* cola_bloqueados; 
+typedef struct
+{
+    char *nombre;
+    int owner_pid;
+    t_queue *cola_bloqueados;
 } t_mutex;
 
-
 // Firmas
-t_mutex* buscar_mutex_por_nombre(char* nombre);
+t_mutex *buscar_mutex_por_nombre(char *nombre);
 void *atender_cpu(void *arg);
 void *atender_io(void *arg);
 void esperar_conexiones(int server_fd, int server_interrupciones_fd);
@@ -149,9 +153,9 @@ void despachar_siguiente_peticion_io(conexion_io *io);
 void *hilo_cronometro_suspension(void *args);
 void remover_proceso_de_lista_por_pid(t_list *lista, int pid);
 void gestionar_fin_de_io(t_proceso *proceso);
-t_mutex* buscar_mutex_por_nombre(char* nombre);
-bool mayor_prioridad(void* a, void* b);
+t_mutex *buscar_mutex_por_nombre(char *nombre);
+bool mayor_prioridad(void *a, void *b);
 void evaluar_des_suspension();
-void* hilo_esperar_cpus_y_compactar(void* arg);
+void *hilo_esperar_cpus_y_compactar(void *arg);
 void terminar_proceso(int pid, int id_cpu, t_list *paquete);
 void encolar_en_ready(t_proceso *proceso, bool al_principio);

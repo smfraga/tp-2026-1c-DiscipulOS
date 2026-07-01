@@ -46,6 +46,9 @@ char **algoritmos_cmn;
 int cantidad_colas_cmn;
 bool desalojo_habilitado;
 
+t_list *lista_procesos;
+pthread_mutex_t mutex_lista_procesos;
+
 int main(int argc, char *argv[])
 {
 
@@ -108,6 +111,9 @@ int main(int argc, char *argv[])
 	indice_des_suspension = 0;
 	contador_suspensiones = 0;
 
+	lista_procesos = list_create();
+	pthread_mutex_init(&mutex_lista_procesos, NULL);
+
 	logger = iniciar_logger("kernel_scheduler.log", "KERNEL_SCHEDULER", log_level);
 
 	puerto = procesar_puerto(config);
@@ -165,9 +171,11 @@ int main(int argc, char *argv[])
 	list_destroy_and_destroy_elements(estado_block, free);
 	list_destroy_and_destroy_elements(estado_susp_block, free);
 	list_destroy_and_destroy_elements(estado_susp_ready, free);
+	list_destroy_and_destroy_elements(lista_procesos, free);
 	pthread_mutex_destroy(&mutex_estado_block);
 	pthread_mutex_destroy(&mutex_estado_susp_block);
 	pthread_mutex_destroy(&mutex_estado_susp_ready);
+	pthread_mutex_destroy(&mutex_lista_procesos);
 	sem_destroy(&sem_ready);
 	log_destroy(logger);
 	config_destroy(config);
@@ -403,6 +411,7 @@ void crear_proceso(char *nombre_archivo, int prioridad)
 	t_proceso *proceso = malloc(sizeof(t_proceso));
 	proceso->path = string_duplicate(nombre_archivo);
 	proceso->prioridad = prioridad;
+	proceso->prioridad_original = prioridad;
 	proceso->estado = NEW;
 
 	pthread_mutex_lock(&mutex_estado_new);
@@ -415,6 +424,10 @@ void crear_proceso(char *nombre_archivo, int prioridad)
 
 	// le mando al KM el nuevo proceso
 	enviar_nuevo_proceso_a_km(proceso);
+
+	pthread_mutex_lock(&mutex_lista_procesos);
+	list_add(lista_procesos, proceso);
+	pthread_mutex_unlock(&mutex_lista_procesos);
 
 	sem_post(&sem_hay_en_estado_new);
 }
@@ -719,29 +732,61 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 			// El mutex está ocupado, se bloquea
 			log_debug(logger, "Mutex %s ocupado por %d. PID %d se bloquea", nombre_mutex, m->owner_pid, proceso_solicitante->pid);
 
+			// 1. Guardamos el PID del dueño y nos encolamos
+			int pid_duenio = m->owner_pid;
 			queue_push(m->cola_bloqueados, proceso_solicitante);
-			pthread_mutex_unlock(&mutex_lista_mutex);
+			pthread_mutex_unlock(&mutex_lista_mutex); // ¡Liberamos el candado principal para evitar deadlocks!
 
-			// Lo sacamos de la CPU y cambiamos a BLOCK
+			// 2. --- LÓGICA DE HERENCIA DE PRIORIDADES ---
+			t_proceso *owner = NULL;
+			pthread_mutex_lock(&mutex_lista_procesos);
+			for (int i = 0; i < list_size(lista_procesos); i++)
+			{
+				t_proceso *p = list_get(lista_procesos, i);
+				if (p->pid == pid_duenio)
+				{
+					owner = p;
+					break;
+				}
+			}
+			pthread_mutex_unlock(&mutex_lista_procesos);
+
+			// Acordate que prioridad 0 es mayor jerarquía. Si el solicitante tiene un número menor, es más prioritario.
+			if (owner != NULL && proceso_solicitante->prioridad < owner->prioridad)
+			{
+				int prio_anterior = owner->prioridad;
+				int nueva_prio = proceso_solicitante->prioridad;
+
+				// Bloqueamos READY para mover físicamente al dueño si es que estaba esperando en las colas
+				pthread_mutex_lock(&mutex_estado_ready);
+				if (strcmp(algoritmo_planificacion, "CMN") == 0 && owner->estado == READY)
+				{
+					remover_proceso_de_lista_por_pid(colas_cmn[prio_anterior], owner->pid);
+					list_add(colas_cmn[nueva_prio], owner);
+				}
+				owner->prioridad = nueva_prio;
+				pthread_mutex_unlock(&mutex_estado_ready);
+
+				// Log obligatorio de la cátedra [cite: 164]
+				log_info(logger, "## %d Cambio de prioridad: %d a %d", owner->pid, prio_anterior, nueva_prio);
+			}
+			// --------------------------------------------
+
+			// 3. Lo sacamos de la CPU y cambiamos a BLOCK
 			liberar_cpu_y_obtener_proceso(id_cpu);
 
 			proceso_solicitante->estado = BLOCK;
 			log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", proceso_solicitante->pid);
 
-			// --- ARREGLO: Lo agregamos a estado_block y lanzamos el cronómetro de suspensión ---
 			pthread_mutex_lock(&mutex_estado_block);
 			list_add(estado_block, proceso_solicitante);
 			pthread_mutex_unlock(&mutex_estado_block);
 
 			pthread_t hilo_suspension;
-			// Pasamos el proceso_solicitante al cronómetro como argumento
 			pthread_create(&hilo_suspension, NULL, hilo_cronometro_suspension, proceso_solicitante);
 			pthread_detach(hilo_suspension);
 
-			// ¡LIBERAMOS LA CPU PARA EL PCP!
 			sem_post(&sem_cpus_libres);
-
-			// Acá NO llamamos a encolar_en_ready porque el proceso se fue a dormir a BLOCK
 		}
 		list_destroy_and_destroy_elements(paquete, free);
 		break;
@@ -834,7 +879,18 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		proceso_liberador->estado = READY;
 		log_info(logger, "## (%d) Pasa del estado EXEC al estado READY", proceso_liberador->pid);
 
-		// 2. Mandamos al proceso que liberó a su cola correspondiente
+		// --- LÓGICA DE RESTAURACIÓN DE PRIORIDAD ---
+		if (proceso_liberador->prioridad != proceso_liberador->prioridad_original)
+		{
+			int prio_anterior = proceso_liberador->prioridad;
+			proceso_liberador->prioridad = proceso_liberador->prioridad_original;
+
+			// Log obligatorio de la cátedra [cite: 164]
+			log_info(logger, "## %d Cambio de prioridad: %d a %d", proceso_liberador->pid, prio_anterior, proceso_liberador->prioridad);
+		}
+		// -------------------------------------------
+
+		// 2. Mandamos al proceso que liberó a su cola correspondiente con la prioridad ya arreglada
 		encolar_en_ready(proceso_liberador, false);
 
 		// 3. ¡LIBERAMOS LA CPU PARA EL PCP!
@@ -2142,6 +2198,10 @@ void terminar_proceso(int pid, int id_cpu, t_list *paquete)
 	enviar_paquete(paquete_fin, conexion_kernel_memory);
 
 	eliminar_paquete(paquete_fin);
+
+	pthread_mutex_lock(&mutex_lista_procesos);
+	remover_proceso_de_lista_por_pid(lista_procesos, proceso_terminado->pid);
+	pthread_mutex_unlock(&mutex_lista_procesos);
 
 	destruir_proceso(proceso_terminado);
 
