@@ -223,13 +223,27 @@ void *planificador_corto_plazo(void *arg)
 	{
 
 		// Barrera de compactación: Si estamos compactando, el PCP se pausa acá.
-		while (compactacion_en_curso)
-		{
-			usleep(10000); // Duerme 10ms y vuelve a chequear para no quemar CPU
-		}
-		// esperamos proceso y CPU libre
+		/*	while (compactacion_en_curso)
+			{
+				usleep(10000); // Duerme 10ms y vuelve a chequear para no quemar CPU
+			}
+			// esperamos proceso y CPU libre
+			sem_wait(&sem_ready);
+			sem_wait(&sem_cpus_libres);
+
+			*/
+
 		sem_wait(&sem_ready);
 		sem_wait(&sem_cpus_libres);
+
+		if (compactacion_en_curso)
+		{
+			// Devolvemos los tickets porque no podemos despachar ahora
+			sem_post(&sem_ready);
+			sem_post(&sem_cpus_libres);
+			usleep(10000);
+			continue; // Volvemos a empezar el ciclo
+		}
 
 		t_proceso *proceso_a_ejecutar = obtener_siguiente_proceso_ready();
 
@@ -716,7 +730,15 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 			proceso_solicitante->estado = BLOCK;
 			log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", proceso_solicitante->pid);
 
-			// Acá NO llamamos a encolar_en_ready porque el proceso se fue a dormir a BLOCK
+			// --- ARREGLO: Lo agregamos a estado_block y lanzamos el cronómetro de suspensión ---
+			pthread_mutex_lock(&mutex_estado_block);
+			list_add(estado_block, proceso_solicitante);
+			pthread_mutex_unlock(&mutex_estado_block);
+
+			pthread_t hilo_suspension;
+			// Pasamos el proceso_solicitante al cronómetro como argumento
+			pthread_create(&hilo_suspension, NULL, hilo_cronometro_suspension, proceso_solicitante);
+			pthread_detach(hilo_suspension);
 		}
 		list_destroy_and_destroy_elements(paquete, free);
 		break;
@@ -752,14 +774,48 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 				t_proceso *proximo_duenio = queue_pop(m->cola_bloqueados);
 				m->owner_pid = proximo_duenio->pid;
 
-				proximo_duenio->estado = READY;
-				log_info(logger, "## (%d) Pasa del estado BLOCK al estado READY", proximo_duenio->pid);
+				// --- ARREGLO: Evaluamos si está en BLOCK o si ya cayó en SUSP_BLOCK ---
+				pthread_mutex_lock(&mutex_estado_block);
+				pthread_mutex_lock(&mutex_estado_susp_block);
 
-				// 1. Mandamos al proceso despertado a su cola correspondiente
-				encolar_en_ready(proximo_duenio, false);
+				if (proximo_duenio->estado == BLOCK)
+				{
+					remover_proceso_de_lista_por_pid(estado_block, proximo_duenio->pid);
+					proximo_duenio->estado = READY;
+					log_info(logger, "## (%d) Pasa del estado BLOCK al estado READY", proximo_duenio->pid);
+
+					pthread_mutex_unlock(&mutex_estado_susp_block);
+					pthread_mutex_unlock(&mutex_estado_block);
+
+					encolar_en_ready(proximo_duenio, false);
+				}
+				else if (proximo_duenio->estado == SUSP_BLOCK)
+				{
+					remover_proceso_de_lista_por_pid(estado_susp_block, proximo_duenio->pid);
+					proximo_duenio->estado = SUSP_READY;
+					log_info(logger, "## (%d) Pasa del estado SUSP_BLOCK al estado SUSP_READY", proximo_duenio->pid);
+
+					pthread_mutex_unlock(&mutex_estado_susp_block);
+					pthread_mutex_unlock(&mutex_estado_block);
+
+					// Lo mandamos a la fila de los suspendidos listos
+					pthread_mutex_lock(&mutex_estado_susp_ready);
+					list_add(estado_susp_ready, proximo_duenio);
+					pthread_mutex_unlock(&mutex_estado_susp_ready);
+
+					// ¡ELIMINAMOS evaluar_des_suspension() DE ACÁ!
+					// El proceso retiene el Mutex pero depende de los 3 casos de la memoria para volver.
+				}
+				else
+				{
+					// Por seguridad en caso de inconsistencias
+					pthread_mutex_unlock(&mutex_estado_susp_block);
+					pthread_mutex_unlock(&mutex_estado_block);
+				}
 			}
 			else
 			{
+				// Si no hay nadie más esperando el Mutex, queda libre
 				m->owner_pid = -1;
 			}
 		}
@@ -967,6 +1023,9 @@ void *escuchar_kernel_memory(void *arg)
 		// Codigo nuevo
 		case PETICION_COMPACTACION:
 		{
+			t_list *paquete = recibir_paquete(conexion_kernel_memory);
+			list_destroy_and_destroy_elements(paquete, free);
+
 			log_info(logger, "Compactación solicitada por Kernel Memory. Iniciando protocolo de desalojo...");
 			compactacion_en_curso = true; // Frenamos al PCP para que no mande procesos nuevos
 
@@ -1032,6 +1091,9 @@ void *escuchar_kernel_memory(void *arg)
 
 		case FIN_COMPACTACION:
 		{
+			t_list *paquete = recibir_paquete(conexion_kernel_memory);
+			list_destroy_and_destroy_elements(paquete, free);
+
 			log_info(logger, "Kernel Memory finalizó la compactación. Reanudando planificación.");
 			compactacion_en_curso = false; // Destrabamos al PCP
 
@@ -1379,6 +1441,9 @@ void *escuchar_kernel_memory(void *arg)
 		}
 		case AUMENTO_MEMORIA:
 		{
+
+			t_list *paquete = recibir_paquete(conexion_kernel_memory);
+			list_destroy_and_destroy_elements(paquete, free);
 
 			log_info(logger, "Nuevo Memory Stick detectado. Evaluando procesos suspendidos...");
 
