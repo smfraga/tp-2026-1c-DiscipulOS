@@ -149,7 +149,7 @@ int main(int argc, char *argv[])
 	pthread_detach(hilo_pcp);
 
 	// --- creo proceso incial
-	log_info(logger, "Creando proceso inicial con path: %s", path_incial);
+	log_debug(logger, "Creando proceso inicial con path: %s", path_incial);
 	crear_proceso(path_incial, 0);
 	// ------------------------------------
 
@@ -324,7 +324,8 @@ void *atender_cpu(void *args)
 	cpu->esperando_respuesta_memoria = false;
 	cpu->proceso_actual = NULL;
 
-	log_info(logger, "## CPU %d Conectada (Dispatch: %d, Interrupt: %d)", id, conex_cpu, conex_int);
+	log_debug(logger, "## CPU %d Conectada (Dispatch: %d, Interrupt: %d)", id, conex_cpu, conex_int);
+	log_info(logger, "## CPU %d Conectada", id);
 
 	agregar_cpu_a_lista(cpu);
 
@@ -408,6 +409,7 @@ void handshake(int pid0, int conexion)
 
 void crear_proceso(char *nombre_archivo, int prioridad)
 {
+
 	t_proceso *proceso = malloc(sizeof(t_proceso));
 	proceso->path = string_duplicate(nombre_archivo);
 	proceso->prioridad = prioridad;
@@ -418,6 +420,9 @@ void crear_proceso(char *nombre_archivo, int prioridad)
 
 	proceso->pid = index_pid;
 	index_pid++;
+
+	log_info(logger, "## (%d) Se crea el proceso - Estado: NEW", proceso->pid);
+
 	queue_push(estado_new, proceso);
 
 	pthread_mutex_unlock(&mutex_estado_new);
@@ -522,6 +527,7 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 	{
 	case INIT_PROC:
 	{
+		log_info(logger, "## (%d) - Solicitó syscall: INIT_PROC", pid);
 		nombre_archivo = (char *)list_get(paquete, 2);
 		prioridad = *(int *)list_get(paquete, 3);
 
@@ -543,12 +549,13 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 	}
 	case EXIT:
 	{
+		log_info(logger, "## (%d) - Solicitó syscall: EXIT", pid);
 		terminar_proceso(pid, id_cpu, paquete);
 		break;
 	}
 	case SLEEP:
 	{
-
+		log_info(logger, "## (%d) - Solicitó syscall: SLEEP", pid);
 		int tiempo_sleep = *(int *)list_get(paquete, 2);
 		list_destroy_and_destroy_elements(paquete, free);
 
@@ -581,6 +588,7 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 	}
 	case STDIN:
 	{
+
 		uint32_t direccion_fisica = *(uint32_t *)list_get(paquete, 2);
 		uint32_t tamanio_a_leer = *(uint32_t *)list_get(paquete, 3);
 		list_destroy_and_destroy_elements(paquete, free);
@@ -651,6 +659,7 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 	}
 	case MUTEX_CREATE:
 	{
+		log_info(logger, "## (%d) - Solicitó syscall: MUTEX_CREATE", pid);
 		char *nombre_mutex = list_get(paquete, 2);
 		pthread_mutex_lock(&mutex_lista_mutex);
 		if (buscar_mutex_por_nombre(nombre_mutex) == NULL)
@@ -682,6 +691,7 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 
 	case MUTEX_LOCK:
 	{
+		log_info(logger, "## (%d) - Solicitó syscall: MUTEX_LOCK", pid);
 		char *nombre_mutex = list_get(paquete, 2);
 
 		t_proceso *proceso_solicitante = NULL;
@@ -768,7 +778,7 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 				pthread_mutex_unlock(&mutex_estado_ready);
 
 				// Log obligatorio de la cátedra [cite: 164]
-				log_info(logger, "## %d Cambio de prioridad: %d a %d", owner->pid, prio_anterior, nueva_prio);
+				log_info(logger, "## %d Cambio de prioridad: %d - %d", owner->pid, prio_anterior, nueva_prio);
 			}
 			// --------------------------------------------
 
@@ -794,6 +804,7 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 
 	case MUTEX_UNLOCK:
 	{
+		log_info(logger, "## (%d) - Solicitó syscall: MUTEX_UNLOCK", pid);
 		char *nombre_mutex = list_get(paquete, 2);
 
 		t_proceso *proceso_liberador = NULL;
@@ -886,7 +897,7 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 			proceso_liberador->prioridad = proceso_liberador->prioridad_original;
 
 			// Log obligatorio de la cátedra [cite: 164]
-			log_info(logger, "## %d Cambio de prioridad: %d a %d", proceso_liberador->pid, prio_anterior, proceso_liberador->prioridad);
+			log_info(logger, "## %d Cambio de prioridad: %d - %d", proceso_liberador->pid, prio_anterior, proceso_liberador->prioridad);
 		}
 		// -------------------------------------------
 
@@ -969,7 +980,7 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		t_proceso *proceso_desalojado = liberar_cpu_y_obtener_proceso(id_cpu);
 
 		proceso_desalojado->estado = READY;
-		log_info(logger, "## (%d) Pasa del estado EXEC al estado READY (Desalojo por Compactación)", proceso_desalojado->pid);
+		log_info(logger, "## (%d) Pasa del estado EXEC al estado READY", proceso_desalojado->pid);
 
 		// 3. ATENCIÓN: Van al PRINCIPIO de la cola de READY
 		// Mandamos al proceso al enrutador con el flag en TRUE para que se cuele primero
@@ -995,7 +1006,7 @@ void destruir_proceso(void *elemento)
 
 void *escuchar_kernel_memory(void *arg)
 {
-	log_info(logger, "Hilo de escucha de Kernel Memory iniciado");
+	log_debug(logger, "Hilo de escucha de Kernel Memory iniciado");
 
 	while (1)
 	{
@@ -1085,7 +1096,7 @@ void *escuchar_kernel_memory(void *arg)
 			t_list *paquete = recibir_paquete(conexion_kernel_memory);
 			list_destroy_and_destroy_elements(paquete, free);
 
-			log_info(logger, "Compactación solicitada por Kernel Memory. Iniciando protocolo de desalojo...");
+			log_debug(logger, "Compactación solicitada por Kernel Memory. Iniciando protocolo de desalojo...");
 			compactacion_en_curso = true; // Frenamos al PCP para que no mande procesos nuevos
 
 			pthread_t hilo_comp;
@@ -1153,7 +1164,7 @@ void *escuchar_kernel_memory(void *arg)
 			t_list *paquete = recibir_paquete(conexion_kernel_memory);
 			list_destroy_and_destroy_elements(paquete, free);
 
-			log_info(logger, "Kernel Memory finalizó la compactación. Reanudando planificación.");
+			log_info(logger, "## Fin de compactación");
 			compactacion_en_curso = false; // Destrabamos al PCP
 
 			// Como la memoria se reorganizó, disparamos el rescate de procesos suspendidos
@@ -1287,7 +1298,7 @@ void *escuchar_kernel_memory(void *arg)
 			// 3. Puenteamos al PCP y le mandamos EJECUTAR_PROCESO directo a esa CPU
 			if (conexion_cpu_retenida != -1)
 			{
-				log_info(logger, "Syscall de memoria (Alloc/Free) finalizada para PID %d. Reanudando ejecución...", pid_aprobado);
+				log_debug(logger, "Syscall de memoria (Alloc/Free) finalizada para PID %d. Reanudando ejecución...", pid_aprobado);
 				pthread_mutex_lock(&mutex_lista_cpu);
 				for (int i = 0; i < list_size(lista_conexiones_cpu); i++)
 				{
@@ -1504,7 +1515,7 @@ void *escuchar_kernel_memory(void *arg)
 			t_list *paquete = recibir_paquete(conexion_kernel_memory);
 			list_destroy_and_destroy_elements(paquete, free);
 
-			log_info(logger, "Nuevo Memory Stick detectado. Evaluando procesos suspendidos...");
+			log_debug(logger, "Nuevo Memory Stick detectado. Evaluando procesos suspendidos...");
 
 			pthread_mutex_lock(&mutex_estado_susp_ready);
 			indice_des_suspension = 0; // Reiniciamos el marcapáginas
@@ -1567,7 +1578,7 @@ void *hilo_esperar_cpus_y_compactar(void *arg)
 		pthread_mutex_unlock(&mutex_lista_cpu);
 	}
 
-	log_info(logger, "Todas las CPUs evacuadas y/o retenidas de forma segura. Dando luz verde a Kernel Memory para compactar.");
+	log_info(logger, "## Inicio de compactación");
 
 	int op_code = EJECUTAR_COMPACTACION;
 	send(conexion_kernel_memory, &op_code, sizeof(int), 0);
@@ -1786,7 +1797,7 @@ void registrar_nuevo_io(int socket, t_tipo_io tipo)
 	list_add(lista_conexiones_io, nuevo_io);
 	pthread_mutex_unlock(&mutex_lista_io);
 
-	log_info(logger, "Módulo IO conectado y registrado exitosamente. Tipo: %d", tipo);
+	log_debug(logger, "Módulo IO conectado y registrado exitosamente. Tipo: %d", tipo);
 }
 void recibir_respuestas_io(int socket)
 {
@@ -1876,7 +1887,7 @@ void recibir_respuestas_io(int socket)
 			t_list *paquete_respuesta = recibir_paquete(socket);
 			list_destroy_and_destroy_elements(paquete_respuesta, free);
 
-			log_info(logger, "El Módulo IO terminó de imprimir el STDOUT del PID: %d", proceso_trabajando->pid);
+			log_debug(logger, "El Módulo IO terminó de imprimir el STDOUT del PID: %d", proceso_trabajando->pid);
 
 			gestionar_fin_de_io(proceso_trabajando);
 
@@ -1922,7 +1933,7 @@ void mandar_o_encolar_io(t_peticion_io *nueva_peticion)
 	{
 		// Está ocupado. A la fila.
 		queue_push(io_destino->cola_peticiones, nueva_peticion);
-		log_info(logger, "IO Ocupado. Proceso PID %d a la cola de espera del IO", nueva_peticion->proceso->pid);
+		log_debug(logger, "IO Ocupado. Proceso PID %d a la cola de espera del IO", nueva_peticion->proceso->pid);
 	}
 	else
 	{
@@ -1954,7 +1965,7 @@ void mandar_o_encolar_io(t_peticion_io *nueva_peticion)
 		enviar_paquete(paquete_io, io_destino->conexion);
 		eliminar_paquete(paquete_io);
 
-		log_info(logger, "Petición enviada directo al Módulo IO (Socket %d)", io_destino->conexion);
+		log_debug(logger, "Petición enviada directo al Módulo IO (Socket %d)", io_destino->conexion);
 	}
 }
 
@@ -1997,7 +2008,7 @@ void despachar_siguiente_peticion_io(conexion_io *io)
 		enviar_paquete(paquete_io, io->conexion);
 		eliminar_paquete(paquete_io);
 
-		log_info(logger, "Petición desencolada y enviada al Módulo IO (Socket %d) para PID %d", io->conexion, siguiente->proceso->pid);
+		log_debug(logger, "Petición desencolada y enviada al Módulo IO (Socket %d) para PID %d", io->conexion, siguiente->proceso->pid);
 	}
 }
 
@@ -2275,7 +2286,7 @@ void encolar_en_ready(t_proceso *proceso, bool al_principio)
 
 		if (cpu_a_desalojar != NULL)
 		{
-			log_info(logger, "## (%d) Prioridad: %d Desalojado por cola más prioritaria por el proceso %d con prioridad %d",
+			log_info(logger, "## (%d) Prioridad: %d - Desalojado por cola más prioritaria por el proceso %d con prioridad %d",
 					 cpu_a_desalojar->proceso_actual->pid, cpu_a_desalojar->proceso_actual->prioridad,
 					 proceso->pid, proceso->prioridad);
 

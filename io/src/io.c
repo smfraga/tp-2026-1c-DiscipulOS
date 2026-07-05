@@ -94,7 +94,11 @@ void escuchar_kernel_scheduler(int conexion, t_tipo_io tipo)
 
             log_info(logger, "## PID: %d - Inicio de IO", pid);
 
-            char *prompt = string_from_format("## PID: %d - Ingrese %d caracteres: ", pid, tamanio_a_leer);
+            // --- ARREGLO: Logueamos obligatoriamente en el archivo ---
+            log_info(logger, "## PID: %d - Ingrese %d caracteres:", pid, tamanio_a_leer);
+
+            // Mostramos un prompt más limpio en la consola
+            char *prompt = string_from_format("Ingrese %d caracteres: ", tamanio_a_leer);
             char *linea_leida = readline(prompt);
             free(prompt);
 
