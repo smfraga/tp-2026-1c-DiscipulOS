@@ -19,15 +19,22 @@ int main(int argc, char *argv[])
 
     logger = iniciar_logger("swap.log", "SWAP", log_level);
 
-    FILE *file_swap = fopen(swap_path, "r+b"); // Primero intentamos abrir para lectura/escritura ("r+b") sin borrarlo
+    // Intentamos abrirlo. Si ya existe, "r+b" lo abre manteniendo los datos intactos.
+    FILE *file_swap = fopen(swap_path, "r+b"); 
     if (file_swap == NULL)
     {
-        log_error(logger, "No se pudo crear el archivo SWAP en: %s", swap_path);
-        abort();
+        log_warning(logger, "El archivo SWAP no existía. Creándolo en: %s", swap_path);
+        // Si "r+b" falló, significa que no existe. "w+b" lo crea desde cero.
+        file_swap = fopen(swap_path, "w+b"); 
+        
+        if (file_swap == NULL)
+        {
+            log_warning(logger, "Error fatal: No se pudo crear el archivo SWAP en: %s", swap_path);
+            abort();
+        }
     }
+    // Con el archivo abierto o creado, ftruncate le da el tamaño configurado
     ftruncate(fileno(file_swap), tamanio_total);
-    // el archivo se crea con 0 bytes, entonces con esto se agranda el tamanio del archivo en 'tamanio_total'
-    // ftruncate necesita el int (File Descriptor), usamos fileno() para extraerlo del FILE*
 
     int conexion_kernel_memory = conectar_con_modulo("IP_KERNEL_MEMORY", "PUERTO_KERNEL_MEMORY", config);
     log_info(logger, "## Conectado a Kernel Memory");
@@ -68,7 +75,7 @@ void recibirOperaciones(int conexion)
             leer_bloque(conexion);
             break;
         default:
-            log_error(logger, "Se desconectó Kernel Memory. Apagando módulo.");
+            log_warning(logger, "Se desconectó Kernel Memory. Apagando módulo.");
             return;
         }
     }
@@ -86,7 +93,7 @@ void escribir_bloque(int conexion)
     FILE *file = fopen(swap_path, "r+b"); // "r+b" abre para lectura/escritura sin truncar (no borra lo que ya hay)
     if (file == NULL)
     {
-        log_error(logger, "No se pudo abrir el archivo de swap: %s", swap_path);
+        log_warning(logger, "No se pudo abrir el archivo de swap: %s", swap_path);
         list_destroy_and_destroy_elements(paquete, free);
         return;
     }
@@ -98,7 +105,7 @@ void escribir_bloque(int conexion)
     size_t escritos = fwrite(contenido, 1, tamanio_bloque, file);
     if (escritos != tamanio_bloque)
     {
-        log_error(logger, "Escritura incompleta en bloque %d: %zu/%d bytes", *num_bloque, escritos, tamanio_bloque);
+        log_warning(logger, "Escritura incompleta en bloque %d: %zu/%d bytes", *num_bloque, escritos, tamanio_bloque);
         list_destroy_and_destroy_elements(paquete, free);
         fclose(file);
         return;
@@ -122,7 +129,7 @@ void leer_bloque(int conexion)
     FILE *file = fopen(swap_path, "rb"); // "rb" = Read Binary (solo lectura)
     if (file == NULL)
     {
-        log_error(logger, "No se pudo crear el archivo SWAP en: %s", swap_path);
+        log_warning(logger, "No se pudo crear el archivo SWAP en: %s", swap_path);
         abort();
     }
 
@@ -135,7 +142,7 @@ void leer_bloque(int conexion)
     size_t leidos = fread(contenido_leido, 1, tamanio_bloque, file);
     if (leidos != tamanio_bloque)
     {
-        log_error(logger, "Lectura incompleta en bloque %d: %zu/%d bytes", *num_bloque, leidos, tamanio_bloque);
+        log_warning(logger, "Lectura incompleta en bloque %d: %zu/%d bytes", *num_bloque, leidos, tamanio_bloque);
         free(contenido_leido);
         fclose(file);
         list_destroy_and_destroy_elements(paquete, free);
