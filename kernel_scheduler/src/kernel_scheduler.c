@@ -61,7 +61,7 @@ int main(int argc, char *argv[])
 	lista_conexiones_cpu = list_create();
 	lista_conexiones_io = list_create();
 	char *path_incial = argv[2];
-	index_pid = 1; // contador para el id de procesos.
+	index_pid = 0; // contador para el id de procesos.
 	config = procesar_config(archivo_config);
 	t_log_level log_level = procesar_log_level(config);
 	estado_new = queue_create();
@@ -587,6 +587,7 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 
 		t_args_suspension *args_suspension = malloc(sizeof(t_args_suspension));
 		args_suspension->pid = proceso_bloqueado->pid;
+		args_suspension->id_bloqueo_esperado = proceso_bloqueado->id_bloqueo;
 
 		pthread_t hilo_suspension;
 		pthread_create(&hilo_suspension, NULL, hilo_cronometro_suspension, args_suspension);
@@ -624,6 +625,8 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 
 		t_args_suspension *args_suspension = malloc(sizeof(t_args_suspension));
 		args_suspension->pid = proceso_stdin->pid;
+		args_suspension->id_bloqueo_esperado = proceso_stdin->id_bloqueo;
+
 		pthread_t hilo_suspension;
 		pthread_create(&hilo_suspension, NULL, hilo_cronometro_suspension, args_suspension);
 		pthread_detach(hilo_suspension);
@@ -661,6 +664,8 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 
 		t_args_suspension *args_suspension = malloc(sizeof(t_args_suspension));
 		args_suspension->pid = proceso_stdout->pid;
+		args_suspension->id_bloqueo_esperado = proceso_stdout->id_bloqueo;
+
 		pthread_t hilo_suspension;
 		pthread_create(&hilo_suspension, NULL, hilo_cronometro_suspension, args_suspension);
 		pthread_detach(hilo_suspension);
@@ -814,8 +819,12 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 			list_add(estado_block, proceso_solicitante);
 			pthread_mutex_unlock(&mutex_estado_block);
 
+			t_args_suspension *args_suspension_mutex = malloc(sizeof(t_args_suspension));
+			args_suspension_mutex->pid = proceso_solicitante->pid;
+			args_suspension_mutex->id_bloqueo_esperado = proceso_solicitante->id_bloqueo;
+
 			pthread_t hilo_suspension;
-			pthread_create(&hilo_suspension, NULL, hilo_cronometro_suspension, proceso_solicitante);
+			pthread_create(&hilo_suspension, NULL, hilo_cronometro_suspension, args_suspension_mutex);
 			pthread_detach(hilo_suspension);
 
 			sem_post(&sem_cpus_libres);
@@ -2138,7 +2147,7 @@ void gestionar_fin_de_io(t_proceso *proceso)
 		pthread_mutex_unlock(&mutex_estado_susp_ready);
 
 		// Le avisamos al sistema que hay un nuevo candidato para intentar traer a memoria
-		evaluar_des_suspension();
+		// evaluar_des_suspension();
 	}
 	else
 	{
