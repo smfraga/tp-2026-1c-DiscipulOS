@@ -91,15 +91,28 @@ int main(int argc, char *argv[])
 	quantum_rr = config_get_int_value(config, "RR_QUANTUM");
 	suspension_timeout = config_get_int_value(config, "SUSPENSION_TIMEOUT");
 
-	algoritmos_cmn = config_get_array_value(config, "QUEUES_ALGORITHMS");
-	cantidad_colas_cmn = string_array_size(algoritmos_cmn);
+	algoritmos_cmn = NULL;
+	cantidad_colas_cmn = 0;
+	desalojo_habilitado = false;
 
 	char *preemption_str = config_get_string_value(config, "QUEUE_PREEMPTION");
-	desalojo_habilitado = (preemption_str != NULL && strcmp(preemption_str, "TRUE") == 0);
+	if (preemption_str != NULL)
+	{
+		desalojo_habilitado = (strcmp(preemption_str, "TRUE") == 0);
+	}
 
-	// Si el algoritmo es CMN, inicializamos el array de colas
+	// RECIÉN SI EL ALGORITMO ES CMN, leemos sus parámetros obligatorios
 	if (strcmp(algoritmo_planificacion, "CMN") == 0)
 	{
+		algoritmos_cmn = config_get_array_value(config, "QUEUES_ALGORITHMS");
+		if (algoritmos_cmn == NULL)
+		{
+			log_error(logger, "Error fatal: El algoritmo es CMN pero falta 'QUEUES_ALGORITHMS' en el .config");
+			abort();
+		}
+
+		cantidad_colas_cmn = string_array_size(algoritmos_cmn);
+
 		colas_cmn = malloc(sizeof(t_list *) * cantidad_colas_cmn);
 		for (int i = 0; i < cantidad_colas_cmn; i++)
 		{
@@ -415,6 +428,7 @@ void crear_proceso(char *nombre_archivo, int prioridad)
 	proceso->prioridad = prioridad;
 	proceso->prioridad_original = prioridad;
 	proceso->estado = NEW;
+	proceso->id_bloqueo = 0;
 
 	pthread_mutex_lock(&mutex_estado_new);
 
@@ -565,6 +579,8 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		proceso_bloqueado->estado = BLOCK;
 		log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", proceso_bloqueado->pid);
 
+		proceso_bloqueado->id_bloqueo++;
+
 		pthread_mutex_lock(&mutex_estado_block);
 		list_add(estado_block, proceso_bloqueado);
 		pthread_mutex_unlock(&mutex_estado_block);
@@ -600,6 +616,8 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		log_info(logger, "## (%d) - Solicitó syscall: STDIN", proceso_stdin->pid);
 		log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", proceso_stdin->pid);
 
+		proceso_stdin->id_bloqueo++;
+
 		pthread_mutex_lock(&mutex_estado_block);
 		list_add(estado_block, proceso_stdin);
 		pthread_mutex_unlock(&mutex_estado_block);
@@ -634,6 +652,8 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		proceso_stdout->estado = BLOCK;
 		log_info(logger, "## (%d) - Solicitó syscall: STDOUT", proceso_stdout->pid);
 		log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", proceso_stdout->pid);
+
+		proceso_stdout->id_bloqueo++;
 
 		pthread_mutex_lock(&mutex_estado_block);
 		list_add(estado_block, proceso_stdout);
@@ -787,6 +807,8 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 
 			proceso_solicitante->estado = BLOCK;
 			log_info(logger, "## (%d) Pasa del estado EXEC al estado BLOCK", proceso_solicitante->pid);
+
+			proceso_solicitante->id_bloqueo++;
 
 			pthread_mutex_lock(&mutex_estado_block);
 			list_add(estado_block, proceso_solicitante);
@@ -1093,8 +1115,6 @@ void *escuchar_kernel_memory(void *arg)
 		// Codigo nuevo
 		case PETICION_COMPACTACION:
 		{
-			t_list *paquete = recibir_paquete(conexion_kernel_memory);
-			list_destroy_and_destroy_elements(paquete, free);
 
 			log_debug(logger, "Compactación solicitada por Kernel Memory. Iniciando protocolo de desalojo...");
 			compactacion_en_curso = true; // Frenamos al PCP para que no mande procesos nuevos
@@ -1161,8 +1181,6 @@ void *escuchar_kernel_memory(void *arg)
 
 		case FIN_COMPACTACION:
 		{
-			t_list *paquete = recibir_paquete(conexion_kernel_memory);
-			list_destroy_and_destroy_elements(paquete, free);
 
 			log_info(logger, "## Fin de compactación");
 			compactacion_en_curso = false; // Destrabamos al PCP
@@ -1511,9 +1529,6 @@ void *escuchar_kernel_memory(void *arg)
 		}
 		case AUMENTO_MEMORIA:
 		{
-
-			t_list *paquete = recibir_paquete(conexion_kernel_memory);
-			list_destroy_and_destroy_elements(paquete, free);
 
 			log_debug(logger, "Nuevo Memory Stick detectado. Evaluando procesos suspendidos...");
 
@@ -2016,6 +2031,7 @@ void *hilo_cronometro_suspension(void *args)
 {
 	t_args_suspension *arg = (t_args_suspension *)args;
 	int pid_a_suspender = arg->pid;
+	int id_bloqueo_esperado = arg->id_bloqueo_esperado;
 	free(arg);
 
 	usleep(suspension_timeout * 1000);
@@ -2038,7 +2054,7 @@ void *hilo_cronometro_suspension(void *args)
 		}
 	}
 
-	if (sigue_bloqueado)
+	if (sigue_bloqueado && proceso_encontrado->id_bloqueo == id_bloqueo_esperado)
 	{
 		pthread_mutex_lock(&mutex_estado_susp_block);
 		list_remove(estado_block, index_a_remover);

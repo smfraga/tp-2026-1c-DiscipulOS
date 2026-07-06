@@ -51,6 +51,7 @@ extern pthread_mutex_t mutex_lista_procesos;
 typedef struct
 {
     int pid;
+    int id_bloqueo_esperado;
 } t_args_suspension;
 
 typedef struct
@@ -80,6 +81,7 @@ typedef struct
     t_estado_proc estado;
     int ticket_suspension;
     int prioridad_original;
+    int id_bloqueo;
 } t_proceso;
 
 typedef struct
