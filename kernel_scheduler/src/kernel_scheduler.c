@@ -1433,7 +1433,33 @@ void *escuchar_kernel_memory(void *arg)
 			t_list *paquete = recibir_paquete(conexion_kernel_memory);
 
 			int pid_lectura = *(int *)list_get(paquete, 0);
-			char *texto_leido = string_duplicate((char *)list_get(paquete, 1));
+			char *bytes_ram = (char *)list_get(paquete, 1);
+
+			// --- ARREGLO COMPATIBLE CONTRA BASURA DE MEMORIA ---
+			// Buscamos en la lista de IO la petición actual de este PID para saber el tamaño original de la lectura
+			int tam_bytes = 0;
+			pthread_mutex_lock(&mutex_lista_io);
+			for (int i = 0; i < list_size(lista_conexiones_io); i++)
+			{
+				conexion_io *io = list_get(lista_conexiones_io, i);
+				if (io->peticion_actual != NULL && io->peticion_actual->proceso->pid == pid_lectura && io->tipo == T_STDOUT)
+				{
+					tam_bytes = io->peticion_actual->tamanio;
+					break;
+				}
+			}
+			pthread_mutex_unlock(&mutex_lista_io);
+
+			// Si por un caso extremo no encontramos la petición, usamos un fallback preventivo de strlen
+			if (tam_bytes == 0)
+			{
+				tam_bytes = strlen(bytes_ram);
+			}
+
+			// Alocamos espacio para los bytes exactos + el carácter nulo \0
+			char *texto_leido = malloc(tam_bytes + 1);
+			memcpy(texto_leido, bytes_ram, tam_bytes);
+			texto_leido[tam_bytes] = '\0'; // Terminador manual para limpiar la basura
 
 			list_destroy_and_destroy_elements(paquete, free);
 
@@ -1468,13 +1494,13 @@ void *escuchar_kernel_memory(void *arg)
 				pthread_mutex_unlock(&mutex_estado_susp_block);
 			}
 
-			// Ya tenemos la info de la RAM, ahora sí armamos la petición para el Módulo IO
+			// Ya tenemos la info de la RAM limpia, ahora sí armamos la petición para el Módulo IO
 			if (proc != NULL)
 			{
 				t_peticion_io *peticion = malloc(sizeof(t_peticion_io));
 				peticion->proceso = proc;
 				peticion->operacion = STDOUT;
-				peticion->texto_a_imprimir = texto_leido; // Guardamos el texto
+				peticion->texto_a_imprimir = texto_leido; // Guardamos el texto perfectamente cerrado
 
 				mandar_o_encolar_io(peticion);
 			}
