@@ -429,6 +429,8 @@ void crear_proceso(char *nombre_archivo, int prioridad)
 	proceso->prioridad_original = prioridad;
 	proceso->estado = NEW;
 	proceso->id_bloqueo = 0;
+	proceso->tamanio_io_pendiente = 0;
+	proceso->interfaz_io_pendiente = NULL;
 
 	pthread_mutex_lock(&mutex_estado_new);
 
@@ -645,6 +647,8 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 
 	case STDOUT:
 	{
+		// 1. Extraemos el nombre de la interfaz (posición 1) y lo duplicamos
+		char *nombre_interfaz = string_duplicate((char *)list_get(paquete, 1));
 		uint32_t direccion_logica = *(uint32_t *)list_get(paquete, 2);
 		uint32_t tamanio_a_imprimir = *(uint32_t *)list_get(paquete, 3);
 		list_destroy_and_destroy_elements(paquete, free);
@@ -670,6 +674,15 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		pthread_create(&hilo_suspension, NULL, hilo_cronometro_suspension, args_suspension);
 		pthread_detach(hilo_suspension);
 
+		// --- ACÁ GUARDAMOS LA DATA EN EL PCB ---
+		proceso_stdout->tamanio_io_pendiente = tamanio_a_imprimir;
+
+		if (proceso_stdout->interfaz_io_pendiente != NULL)
+		{
+			free(proceso_stdout->interfaz_io_pendiente);
+		}
+		proceso_stdout->interfaz_io_pendiente = nombre_interfaz; // Usamos la variable que extrajimos arriba
+
 		// STDOUT: Pedimos la info a KM PRIMERO. (Golsho y Shirly deben atajar PID + Dir + Tamaño)
 		t_paquete *paquete_km = crear_paquete(SOLICITUD_LECTURA_MEMORIA);
 		agregar_a_paquete(paquete_km, &(proceso_stdout->pid), sizeof(int));
@@ -677,7 +690,6 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		agregar_a_paquete(paquete_km, &tamanio_a_imprimir, sizeof(uint32_t));
 
 		enviar_paquete(paquete_km, conexion_kernel_memory);
-
 		eliminar_paquete(paquete_km);
 
 		break;
@@ -1431,41 +1443,12 @@ void *escuchar_kernel_memory(void *arg)
 		case RESPUESTA_LECTURA_MEMORIA: // Viene como respuesta a la petición del STDOUT
 		{
 			t_list *paquete = recibir_paquete(conexion_kernel_memory);
-
 			int pid_lectura = *(int *)list_get(paquete, 0);
 			char *bytes_ram = (char *)list_get(paquete, 1);
 
-			// --- ARREGLO COMPATIBLE CONTRA BASURA DE MEMORIA ---
-			// Buscamos en la lista de IO la petición actual de este PID para saber el tamaño original de la lectura
-			int tam_bytes = 0;
-			pthread_mutex_lock(&mutex_lista_io);
-			for (int i = 0; i < list_size(lista_conexiones_io); i++)
-			{
-				conexion_io *io = list_get(lista_conexiones_io, i);
-				if (io->peticion_actual != NULL && io->peticion_actual->proceso->pid == pid_lectura && io->tipo == T_STDOUT)
-				{
-					tam_bytes = io->peticion_actual->tamanio;
-					break;
-				}
-			}
-			pthread_mutex_unlock(&mutex_lista_io);
-
-			// Si por un caso extremo no encontramos la petición, usamos un fallback preventivo de strlen
-			if (tam_bytes == 0)
-			{
-				tam_bytes = strlen(bytes_ram);
-			}
-
-			// Alocamos espacio para los bytes exactos + el carácter nulo \0
-			char *texto_leido = malloc(tam_bytes + 1);
-			memcpy(texto_leido, bytes_ram, tam_bytes);
-			texto_leido[tam_bytes] = '\0'; // Terminador manual para limpiar la basura
-
-			list_destroy_and_destroy_elements(paquete, free);
-
 			t_proceso *proc = NULL;
 
-			// Lo buscamos en BLOCK
+			// 1. Búsqueda en BLOCK
 			pthread_mutex_lock(&mutex_estado_block);
 			for (int i = 0; i < list_size(estado_block); i++)
 			{
@@ -1478,7 +1461,7 @@ void *escuchar_kernel_memory(void *arg)
 			}
 			pthread_mutex_unlock(&mutex_estado_block);
 
-			// Si no está, es porque se suspendió por timeout. Lo buscamos en SUSP_BLOCK
+			// 2. Búsqueda en SUSP_BLOCK (si no se encontró en BLOCK)
 			if (proc == NULL)
 			{
 				pthread_mutex_lock(&mutex_estado_susp_block);
@@ -1494,20 +1477,28 @@ void *escuchar_kernel_memory(void *arg)
 				pthread_mutex_unlock(&mutex_estado_susp_block);
 			}
 
-			// Ya tenemos la info de la RAM limpia, ahora sí armamos la petición para el Módulo IO
+			// 3. Procesamiento y creación de la petición IO
 			if (proc != NULL)
 			{
+				int tam_bytes = proc->tamanio_io_pendiente;
+
+				// Alocamos memoria exacta + 1 para el terminador nulo y limpiar la basura
+				char *texto_leido = malloc(tam_bytes + 1);
+				memcpy(texto_leido, bytes_ram, tam_bytes);
+				texto_leido[tam_bytes] = '\0';
+
 				t_peticion_io *peticion = malloc(sizeof(t_peticion_io));
 				peticion->proceso = proc;
 				peticion->operacion = STDOUT;
-				peticion->texto_a_imprimir = texto_leido; // Guardamos el texto perfectamente cerrado
+				peticion->texto_a_imprimir = texto_leido;
+
+				// Asignamos la interfaz guardada en el PCB a la estructura de IO
+				peticion->nombre_interfaz = string_duplicate(proc->interfaz_io_pendiente);
 
 				mandar_o_encolar_io(peticion);
 			}
-			else
-			{
-				free(texto_leido); // Evitamos memory leaks si el proceso justo murió
-			}
+
+			list_destroy_and_destroy_elements(paquete, free);
 			break;
 		}
 		case CONFIRMACION_ESCRITURA:

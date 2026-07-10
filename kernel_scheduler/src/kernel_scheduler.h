@@ -82,6 +82,8 @@ typedef struct
     int ticket_suspension;
     int prioridad_original;
     int id_bloqueo;
+    int tamanio_io_pendiente;
+    char* interfaz_io_pendiente;
 } t_proceso;
 
 typedef struct
@@ -92,6 +94,7 @@ typedef struct
     uint32_t direccion_fisica;
     int tamanio;
     char *texto_a_imprimir;
+    char *nombre_interfaz;
 } t_peticion_io;
 
 typedef struct
