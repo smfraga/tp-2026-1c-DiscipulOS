@@ -1489,6 +1489,11 @@ void recibir_operaciones_ms(t_memory_stick *ms)
 				notificar_memoria_corrupta();
 				log_warning(logger, "Memory stick %d se ha desconectado", ms->id);
 
+				// FIX: Remover de la lista global de forma thread-safe antes de liberar
+				pthread_mutex_lock(&mutex_memoria_fisica);
+				list_remove_element(lista_memory_sticks, ms);
+				pthread_mutex_unlock(&mutex_memoria_fisica);
+
 				sem_destroy(&ms->sem_lectura);
 				sem_destroy(&ms->sem_escritura);
 				
@@ -1496,7 +1501,9 @@ void recibir_operaciones_ms(t_memory_stick *ms)
 				
 				free(ms->ip);
 				free(ms->puerto);
-				free(ms->buffer_lectura);
+				if (ms->buffer_lectura != NULL) {
+				    free(ms->buffer_lectura);
+				}
 				free(ms);
 
 				close(conexion_ms);

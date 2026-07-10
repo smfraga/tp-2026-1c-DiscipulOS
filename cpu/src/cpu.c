@@ -999,6 +999,12 @@ void ciclo_principal()
 	{
 		int cod_op = recibir_operacion(conexion_kernel_scheduler);
 
+		if (cod_op == -1 || cod_op == 0) {
+			log_error(logger, "Se perdió la conexión principal con el Kernel Scheduler.");
+			cpu_activa = false;
+			break;
+		}
+
 		pthread_mutex_lock(&mutex_cpu);
 		if (!cpu_activa)
 		{
