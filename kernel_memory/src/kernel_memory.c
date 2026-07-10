@@ -995,7 +995,7 @@ void suspender_proceso()
 					*p_bloque = bloque_asignado;
 					list_add(swap_seg->bloques, p_bloque);
 
-					char *datos_bloque = malloc(tamanio_bloque_swap);
+					char *datos_bloque = calloc(1, tamanio_bloque_swap);
 					int bytes_a_copiar = tamanio_bloque_swap;
 					if (offset_contenido + tamanio_bloque_swap > seg->limite)
 					{
