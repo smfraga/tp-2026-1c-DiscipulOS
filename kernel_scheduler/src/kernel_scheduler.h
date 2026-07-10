@@ -84,6 +84,10 @@ typedef struct
     int id_bloqueo;
     int tamanio_io_pendiente;
     char* interfaz_io_pendiente;
+    bool tiene_escritura_pendiente;
+    int dir_logica_pendiente;
+    int tam_pendiente;
+    char *texto_pendiente;
 } t_proceso;
 
 typedef struct

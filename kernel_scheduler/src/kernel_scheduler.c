@@ -431,6 +431,10 @@ void crear_proceso(char *nombre_archivo, int prioridad)
 	proceso->id_bloqueo = 0;
 	proceso->tamanio_io_pendiente = 0;
 	proceso->interfaz_io_pendiente = NULL;
+	proceso->tiene_escritura_pendiente = false;
+	proceso->dir_logica_pendiente = 0;
+	proceso->tam_pendiente = 0;
+	proceso->texto_pendiente = NULL;
 
 	pthread_mutex_lock(&mutex_estado_new);
 
@@ -1044,6 +1048,10 @@ void destruir_proceso(void *elemento)
 {
 	t_proceso *proc = (t_proceso *)elemento;
 	free(proc->path); // Liberamos el string
+	if (proc->texto_pendiente != NULL)
+	{
+		free(proc->texto_pendiente);
+	}
 	free(proc);		  // Liberamos el struct
 }
 
@@ -1282,14 +1290,43 @@ void *escuchar_kernel_memory(void *arg)
 			}
 			pthread_mutex_unlock(&mutex_estado_susp_ready);
 
-			// 3. Si se extrajo correctamente, cambia de estado y va a la cola READY
+			// 3. Si se extrajo correctamente
 			if (p != NULL)
 			{
-				p->estado = READY;
-				log_info(logger, "## (%d) Pasa del estado SUSP_READY al estado READY", p->pid);
+				if (p->tiene_escritura_pendiente)
+				{
+					p->estado = BLOCK;
+					log_info(logger, "## (%d) Pasa del estado SUSP_READY al estado BLOCK (escritura pendiente)", p->pid);
 
-				// Mandamos al proceso al enrutador (él se encarga del mutex y de sem_ready)
-				encolar_en_ready(p, false);
+					pthread_mutex_lock(&mutex_estado_block);
+					list_add(estado_block, p);
+					pthread_mutex_unlock(&mutex_estado_block);
+
+					log_info(logger, "## (%d) Enviando escritura postergada de STDIN a Kernel Memory.", p->pid);
+
+					// Mandamos la escritura a Kernel Memory
+					t_paquete *paquete_km = crear_paquete(SOLICITUD_ESCRITURA_MEMORIA);
+					agregar_a_paquete(paquete_km, &(p->pid), sizeof(int));
+					agregar_a_paquete(paquete_km, &(p->dir_logica_pendiente), sizeof(int));
+					agregar_a_paquete(paquete_km, &(p->tam_pendiente), sizeof(int));
+					agregar_a_paquete(paquete_km, p->texto_pendiente, p->tam_pendiente);
+
+					enviar_paquete(paquete_km, conexion_kernel_memory);
+					eliminar_paquete(paquete_km);
+
+					// Limpiamos los campos de la escritura pendiente
+					p->tiene_escritura_pendiente = false;
+					free(p->texto_pendiente);
+					p->texto_pendiente = NULL;
+				}
+				else
+				{
+					p->estado = READY;
+					log_info(logger, "## (%d) Pasa del estado SUSP_READY al estado READY", p->pid);
+
+					// Mandamos al proceso al enrutador (él se encarga del mutex y de sem_ready)
+					encolar_en_ready(p, false);
+				}
 			}
 
 			// Volvemos a evaluar la cola sin incrementar el índice ya que el elemento fue removido
@@ -1899,19 +1936,40 @@ void recibir_respuestas_io(int socket)
 			int dir_logica = io_actual->peticion_actual->direccion_logica;
 			int tam_a_escribir = io_actual->peticion_actual->tamanio;
 
-			// 2. Le pedimos a Kernel Memory que escriba el texto[cite: 18]
-			t_paquete *paquete_km = crear_paquete(SOLICITUD_ESCRITURA_MEMORIA);
-			agregar_a_paquete(paquete_km, &(proceso_trabajando->pid), sizeof(int));
-			agregar_a_paquete(paquete_km, &dir_logica, sizeof(int));
-			agregar_a_paquete(paquete_km, &tam_a_escribir, sizeof(int));
-			agregar_a_paquete(paquete_km, texto_leido, tam_a_escribir);
+			// 2. Evaluamos si el proceso está en SUSP_BLOCK
+			pthread_mutex_lock(&mutex_estado_block);
+			pthread_mutex_lock(&mutex_estado_susp_block);
+			bool esta_suspendido = (proceso_trabajando->estado == SUSP_BLOCK);
+			pthread_mutex_unlock(&mutex_estado_susp_block);
+			pthread_mutex_unlock(&mutex_estado_block);
 
-			enviar_paquete(paquete_km, conexion_kernel_memory);
+			if (esta_suspendido)
+			{
+				// Guardamos el texto temporalmente en el PCB del proceso
+				proceso_trabajando->tiene_escritura_pendiente = true;
+				proceso_trabajando->dir_logica_pendiente = dir_logica;
+				proceso_trabajando->tam_pendiente = tam_a_escribir;
+				proceso_trabajando->texto_pendiente = string_duplicate(texto_leido);
 
-			eliminar_paquete(paquete_km);
+				log_info(logger, "## (%d) Proceso suspendido (SUSP_BLOCK). Se posterga la escritura de STDIN.", proceso_trabajando->pid);
 
-			// ¡ATENCIÓN! No llamamos a gestionar_fin_de_io().
-			// El proceso se queda en BLOCK/SUSP_BLOCK hasta que Memoria conteste.
+				// Llamamos a gestionar_fin_de_io para que pase a SUSP_READY normalmente
+				gestionar_fin_de_io(proceso_trabajando);
+			}
+			else
+			{
+				// Proceso está en BLOCK (no suspendido). Le pedimos a Kernel Memory que escriba el texto inmediatamente.
+				t_paquete *paquete_km = crear_paquete(SOLICITUD_ESCRITURA_MEMORIA);
+				agregar_a_paquete(paquete_km, &(proceso_trabajando->pid), sizeof(int));
+				agregar_a_paquete(paquete_km, &dir_logica, sizeof(int));
+				agregar_a_paquete(paquete_km, &tam_a_escribir, sizeof(int));
+				agregar_a_paquete(paquete_km, texto_leido, tam_a_escribir);
+
+				enviar_paquete(paquete_km, conexion_kernel_memory);
+				eliminar_paquete(paquete_km);
+
+				log_info(logger, "## (%d) Proceso activo (BLOCK). Se envía escritura de STDIN a Kernel Memory inmediatamente.", proceso_trabajando->pid);
+			}
 
 			// 3. Rompemos la orden de trabajo de IO terminada
 			free(io_actual->peticion_actual);
