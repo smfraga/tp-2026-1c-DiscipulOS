@@ -488,7 +488,7 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 		case SEG_FAULT:
 			paquete = recibir_paquete(conexion);
 			int pid = *(int *)list_get(paquete, 0);
-			terminar_proceso(pid, id_cpu, paquete);
+			terminar_proceso_segfault(pid, id_cpu, paquete);
 			break;
 
 		case FIN_QUANTUM:
@@ -503,8 +503,10 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 
 			// 3. Log obligatorio de la cátedra para el desalojo[cite: 7]
 			log_info(logger, "## (%d) - Desalojado por fin de quantum", proceso_desalojado->pid);
+			
 
 			proceso_desalojado->estado = READY;
+			log_info(logger, "## (%d) Pasa del estado EXEC al estado READY", proceso_desalojado->pid);
 			encolar_en_ready(proceso_desalojado, false);
 
 			// 4. ¡Habilitamos la CPU para el próximo cliente!
@@ -520,6 +522,7 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 			t_proceso *proceso_desalojado = liberar_cpu_y_obtener_proceso(id_cpu);
 
 			proceso_desalojado->estado = READY;
+			log_info(logger, "## (%d) Pasa del estado EXEC al estado READY", proceso_desalojado->pid);
 			encolar_en_ready(proceso_desalojado, false);
 
 			sem_post(&sem_cpus_libres);
@@ -1290,13 +1293,13 @@ void *escuchar_kernel_memory(void *arg)
 				if (p->tiene_escritura_pendiente)
 				{
 					p->estado = BLOCK;
-					log_info(logger, "## (%d) Pasa del estado SUSP_READY al estado BLOCK (escritura pendiente)", p->pid);
+					log_info(logger, "## (%d) Pasa del estado SUSP_READY al estado BLOCK", p->pid);
 
 					pthread_mutex_lock(&mutex_estado_block);
 					list_add(estado_block, p);
 					pthread_mutex_unlock(&mutex_estado_block);
 
-					log_info(logger, "## (%d) Enviando escritura postergada de STDIN a Kernel Memory.", p->pid);
+					log_debug(logger, "## (%d) Enviando escritura postergada de STDIN a Kernel Memory.", p->pid);
 
 					// Mandamos la escritura a Kernel Memory
 					t_paquete *paquete_km = crear_paquete(SOLICITUD_ESCRITURA_MEMORIA);
@@ -1944,7 +1947,7 @@ void recibir_respuestas_io(int socket)
 				proceso_trabajando->tam_pendiente = tam_a_escribir;
 				proceso_trabajando->texto_pendiente = string_duplicate(texto_leido);
 
-				log_info(logger, "## (%d) Proceso suspendido (SUSP_BLOCK). Se posterga la escritura de STDIN.", proceso_trabajando->pid);
+				log_debug(logger, "## (%d) Proceso suspendido (SUSP_BLOCK). Se posterga la escritura de STDIN.", proceso_trabajando->pid);
 
 				// Llamamos a gestionar_fin_de_io para que pase a SUSP_READY normalmente
 				gestionar_fin_de_io(proceso_trabajando);
@@ -1961,7 +1964,7 @@ void recibir_respuestas_io(int socket)
 				enviar_paquete(paquete_km, conexion_kernel_memory);
 				eliminar_paquete(paquete_km);
 
-				log_info(logger, "## (%d) Proceso activo (BLOCK). Se envía escritura de STDIN a Kernel Memory inmediatamente.", proceso_trabajando->pid);
+				log_debug(logger, "## (%d) Proceso activo (BLOCK). Se envía escritura de STDIN a Kernel Memory inmediatamente.", proceso_trabajando->pid);
 			}
 
 			// 3. Rompemos la orden de trabajo de IO terminada
@@ -2292,7 +2295,47 @@ void terminar_proceso(int pid, int id_cpu, t_list *paquete)
 
 	// 4. Lógica de EXIT
 	proceso_terminado->estado = ESTADO_EXIT;
+	log_info(logger, "## (%d) Pasa del estado EXEC al estado EXIT", proceso_terminado->pid);
 	log_info(logger, "## (%d) finalizó su ejecución con motivo de SUCCESS", proceso_terminado->pid);
+
+	// Faltaría avisarle al Kernel Memory que libere la memoria, etc.
+	// 6. ¡Súper Importante! Hay que avisarle a Memoria que destruya las estructuras de este PID [cite: 232]
+	t_paquete *paquete_fin = crear_paquete(FINALIZAR_PROCESO); // O el opcode que uses para esto
+	agregar_a_paquete(paquete_fin, &pid, sizeof(int));
+
+	enviar_paquete(paquete_fin, conexion_kernel_memory);
+
+	eliminar_paquete(paquete_fin);
+
+	pthread_mutex_lock(&mutex_lista_procesos);
+	remover_proceso_de_lista_por_pid(lista_procesos, proceso_terminado->pid);
+	pthread_mutex_unlock(&mutex_lista_procesos);
+
+	destruir_proceso(proceso_terminado);
+
+	// como se libero espacio des-suspendo procesos.
+	pthread_mutex_lock(&mutex_estado_susp_ready);
+	indice_des_suspension = 0;
+	pthread_mutex_unlock(&mutex_estado_susp_ready);
+
+	evaluar_des_suspension();
+}
+
+void terminar_proceso_segfault(int pid, int id_cpu, t_list *paquete)
+{
+	// Usamos el paquete que recibimos por parámetro, solo lo liberamos
+	list_destroy_and_destroy_elements(paquete, free);
+
+	// Liberamos la CPU
+	t_proceso *proceso_terminado = liberar_cpu_y_obtener_proceso(id_cpu);
+
+	// 3. Avisamos que hay una CPU libre de nuevo para el PCP
+	sem_post(&sem_cpus_libres);
+
+	// 4. Lógica de EXIT
+	proceso_terminado->estado = ESTADO_EXIT;
+	log_info(logger, "## (%d) Pasa del estado EXEC al estado EXIT", proceso_terminado->pid);
+	log_info(logger, "## (%d) finalizó su ejecución con motivo de SEG_FAULT", proceso_terminado->pid);
 
 	// Faltaría avisarle al Kernel Memory que libere la memoria, etc.
 	// 6. ¡Súper Importante! Hay que avisarle a Memoria que destruya las estructuras de este PID [cite: 232]
