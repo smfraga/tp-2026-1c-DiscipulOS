@@ -430,7 +430,6 @@ void crear_proceso(char *nombre_archivo, int prioridad)
 	proceso->estado = NEW;
 	proceso->id_bloqueo = 0;
 	proceso->tamanio_io_pendiente = 0;
-	proceso->interfaz_io_pendiente = NULL;
 	proceso->tiene_escritura_pendiente = false;
 	proceso->dir_logica_pendiente = 0;
 	proceso->tam_pendiente = 0;
@@ -651,8 +650,6 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 
 	case STDOUT:
 	{
-		// 1. Extraemos el nombre de la interfaz (posición 1) y lo duplicamos
-		char *nombre_interfaz = string_duplicate((char *)list_get(paquete, 1));
 		int direccion_logica = *(int *)list_get(paquete, 2);
 		int tamanio_a_imprimir = *(int *)list_get(paquete, 3);
 		list_destroy_and_destroy_elements(paquete, free);
@@ -680,12 +677,6 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 
 		// --- ACÁ GUARDAMOS LA DATA EN EL PCB ---
 		proceso_stdout->tamanio_io_pendiente = tamanio_a_imprimir;
-
-		if (proceso_stdout->interfaz_io_pendiente != NULL)
-		{
-			free(proceso_stdout->interfaz_io_pendiente);
-		}
-		proceso_stdout->interfaz_io_pendiente = nombre_interfaz; // Usamos la variable que extrajimos arriba
 
 		// STDOUT: Pedimos la info a KM PRIMERO. (Golsho y Shirly deben atajar PID + Dir + Tamaño)
 		t_paquete *paquete_km = crear_paquete(SOLICITUD_LECTURA_MEMORIA);
@@ -1052,6 +1043,9 @@ void destruir_proceso(void *elemento)
 	{
 		free(proc->texto_pendiente);
 	}
+	if (proc->tiene_stdin_pendiente && proc->texto_stdin_pendiente != NULL) {
+        free(proc->texto_stdin_pendiente);
+    }
 	free(proc);		  // Liberamos el struct
 }
 
@@ -1529,8 +1523,7 @@ void *escuchar_kernel_memory(void *arg)
 				peticion->operacion = STDOUT;
 				peticion->texto_a_imprimir = texto_leido;
 
-				// Asignamos la interfaz guardada en el PCB a la estructura de IO
-				peticion->nombre_interfaz = string_duplicate(proc->interfaz_io_pendiente);
+				peticion->nombre_interfaz = NULL;
 
 				mandar_o_encolar_io(peticion);
 			}
