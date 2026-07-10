@@ -1043,8 +1043,8 @@ void destruir_proceso(void *elemento)
 	{
 		free(proc->texto_pendiente);
 	}
-	if (proc->tiene_stdin_pendiente && proc->texto_stdin_pendiente != NULL) {
-        free(proc->texto_stdin_pendiente);
+	if (proc->tiene_escritura_pendiente && proc->texto_pendiente != NULL) {
+        free(proc->texto_pendiente);
     }
 	free(proc);		  // Liberamos el struct
 }
