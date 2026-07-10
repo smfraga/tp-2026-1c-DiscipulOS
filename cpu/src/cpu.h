@@ -82,7 +82,7 @@ void enviar_syscall_mutex(int pid, cod_instruccion syscall, char *nombre_mutex);
 void enviar_syscall_mem_alloc(int pid, int id_segmento, int tamanio);
 void enviar_syscall_mem_free(int pid, int id_segmento);
 void enviar_syscall_sleep(int pid, int tiempo);
-void enviar_syscall_io(int pid, cod_instruccion syscall, int direccion_fisica, int tamanio_io);
+void enviar_syscall_io(int pid, cod_instruccion syscall, int direccion_logica, int tamanio_io);
 void enviar_syscall_init_proc(int pid, char* path_archivo, int prioridad);
 void enviar_syscall_exit(int pid);
 void enviar_syscall(int pid, cod_instruccion syscall, char **instruccion_parseada); 

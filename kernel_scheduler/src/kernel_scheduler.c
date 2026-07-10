@@ -608,8 +608,8 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 	case STDIN:
 	{
 
-		uint32_t direccion_fisica = *(uint32_t *)list_get(paquete, 2);
-		uint32_t tamanio_a_leer = *(uint32_t *)list_get(paquete, 3);
+		int direccion_logica = *(int *)list_get(paquete, 2);
+		int tamanio_a_leer = *(int *)list_get(paquete, 3);
 		list_destroy_and_destroy_elements(paquete, free);
 
 		t_proceso *proceso_stdin = liberar_cpu_y_obtener_proceso(id_cpu);
@@ -637,7 +637,7 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		t_peticion_io *peticion = malloc(sizeof(t_peticion_io));
 		peticion->proceso = proceso_stdin;
 		peticion->operacion = STDIN;
-		peticion->direccion_fisica = direccion_fisica;
+		peticion->direccion_logica = direccion_logica;
 		peticion->tamanio = tamanio_a_leer;
 		peticion->texto_a_imprimir = NULL;
 
@@ -649,8 +649,8 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 	{
 		// 1. Extraemos el nombre de la interfaz (posición 1) y lo duplicamos
 		char *nombre_interfaz = string_duplicate((char *)list_get(paquete, 1));
-		uint32_t direccion_logica = *(uint32_t *)list_get(paquete, 2);
-		uint32_t tamanio_a_imprimir = *(uint32_t *)list_get(paquete, 3);
+		int direccion_logica = *(int *)list_get(paquete, 2);
+		int tamanio_a_imprimir = *(int *)list_get(paquete, 3);
 		list_destroy_and_destroy_elements(paquete, free);
 
 		t_proceso *proceso_stdout = liberar_cpu_y_obtener_proceso(id_cpu);
@@ -686,8 +686,8 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 		// STDOUT: Pedimos la info a KM PRIMERO. (Golsho y Shirly deben atajar PID + Dir + Tamaño)
 		t_paquete *paquete_km = crear_paquete(SOLICITUD_LECTURA_MEMORIA);
 		agregar_a_paquete(paquete_km, &(proceso_stdout->pid), sizeof(int));
-		agregar_a_paquete(paquete_km, &direccion_logica, sizeof(uint32_t));
-		agregar_a_paquete(paquete_km, &tamanio_a_imprimir, sizeof(uint32_t));
+		agregar_a_paquete(paquete_km, &direccion_logica, sizeof(int));
+		agregar_a_paquete(paquete_km, &tamanio_a_imprimir, sizeof(int));
 
 		enviar_paquete(paquete_km, conexion_kernel_memory);
 		eliminar_paquete(paquete_km);
@@ -1896,13 +1896,13 @@ void recibir_respuestas_io(int socket)
 			char *texto_leido = (char *)list_get(paquete_respuesta, 1);
 
 			// 1. Rescatamos la dirección lógica y el tamaño de nuestra orden de trabajo
-			uint32_t dir_fisica = io_actual->peticion_actual->direccion_fisica;
+			int dir_logica = io_actual->peticion_actual->direccion_logica;
 			int tam_a_escribir = io_actual->peticion_actual->tamanio;
 
 			// 2. Le pedimos a Kernel Memory que escriba el texto[cite: 18]
 			t_paquete *paquete_km = crear_paquete(SOLICITUD_ESCRITURA_MEMORIA);
 			agregar_a_paquete(paquete_km, &(proceso_trabajando->pid), sizeof(int));
-			agregar_a_paquete(paquete_km, &dir_fisica, sizeof(uint32_t));
+			agregar_a_paquete(paquete_km, &dir_logica, sizeof(int));
 			agregar_a_paquete(paquete_km, &tam_a_escribir, sizeof(int));
 			agregar_a_paquete(paquete_km, texto_leido, tam_a_escribir);
 

@@ -339,27 +339,60 @@ bool hay_espacio(int bytes)
 	return espacio_memoria >= bytes;
 }
 
+int traducir_direccion_logica_a_fisica(int pid, int direccion_logica, int tamanio)
+{
+	t_proceso *proceso = obtener_proceso(pid);
+	if (proceso == NULL) {
+		log_error(logger, "No se encontró el proceso %d para traducir dirección", pid);
+		return -1;
+	}
+	t_list *segmentos = proceso->contexto.segmentos;
+	int num_segmento = direccion_logica / tamanio_max_segmento;
+	int desplazamiento = direccion_logica % tamanio_max_segmento;
+
+	t_segmento *seg = buscar_segmento(segmentos, num_segmento);
+	if (seg == NULL || (desplazamiento + tamanio) > seg->limite) {
+		log_error(logger, "SEG_FAULT al traducir dirección lógica %d para PID %d", direccion_logica, pid);
+		return -1;
+	}
+
+	return seg->base + desplazamiento;
+}
+
 void responder_lectura_memoria()
 {
 	t_list *paquete = recibir_paquete(conexion_ks);
 	int pid = *(int *)list_get(paquete, 0);
-	int direccion_fisica = *(int *)list_get(paquete, 1);
+	int direccion_logica = *(int *)list_get(paquete, 1);
 	int tamanio = *(int *)list_get(paquete, 2);
 
-	pthread_mutex_lock(&mutex_memoria_fisica);
-	char *contenido = leer_contenido(direccion_fisica, tamanio);
-	pthread_mutex_unlock(&mutex_memoria_fisica);
+	int direccion_fisica = traducir_direccion_logica_a_fisica(pid, direccion_logica, tamanio);
+
+	char *contenido = NULL;
+	if (direccion_fisica != -1) {
+		pthread_mutex_lock(&mutex_memoria_fisica);
+		contenido = leer_contenido(direccion_fisica, tamanio);
+		pthread_mutex_unlock(&mutex_memoria_fisica);
+	}
 
 	log_info(logger, "## PID: %d - Lectura - Dir. Física: %d - Tamaño: %d", pid, direccion_fisica, tamanio);
 
 	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_LECTURA_MEMORIA);
 	agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
-	agregar_a_paquete(nuevo_paquete, contenido, tamanio);
+	if (contenido != NULL) {
+		agregar_a_paquete(nuevo_paquete, contenido, tamanio);
+	} else {
+		char *dummy = calloc(1, tamanio);
+		agregar_a_paquete(nuevo_paquete, dummy, tamanio);
+		free(dummy);
+	}
 	enviar_paquete(nuevo_paquete, conexion_ks);
 
 	list_destroy_and_destroy_elements(paquete, free);
 	eliminar_paquete(nuevo_paquete);
-	free(contenido);
+	if (contenido != NULL) {
+		free(contenido);
+	}
 }
 
 char *leer_contenido(int direccion_fisica, int tamanio_leer)
@@ -438,18 +471,25 @@ void responder_escritura_memoria(int conexion)
 	t_list *paquete = recibir_paquete(conexion);
 
 	int pid = *(int *)list_get(paquete, 0);
-	int direccion_fisica = *(int *)list_get(paquete, 1);
+	int direccion_logica = *(int *)list_get(paquete, 1);
 	int tamanio = *(int *)list_get(paquete, 2);
 	char *datos = (char *)list_get(paquete, 3);
 
-	pthread_mutex_lock(&mutex_memoria_fisica);
-	escribir_contenido(direccion_fisica, tamanio, datos);
-	pthread_mutex_unlock(&mutex_memoria_fisica);
+	int direccion_fisica = traducir_direccion_logica_a_fisica(pid, direccion_logica, tamanio);
+	bool escritura_ok = false;
+
+	if (direccion_fisica != -1) {
+		pthread_mutex_lock(&mutex_memoria_fisica);
+		escribir_contenido(direccion_fisica, tamanio, datos);
+		pthread_mutex_unlock(&mutex_memoria_fisica);
+		escritura_ok = true;
+	} else {
+		log_error(logger, "Error al traducir dirección lógica %d para PID %d en escritura", direccion_logica, pid);
+	}
 
 	log_info(logger, "## PID: %d - Escritura - Dir. Física: %d - Tamaño: %d", pid, direccion_fisica, tamanio);
 
 	t_paquete *nuevo_paquete = crear_paquete(CONFIRMACION_ESCRITURA);
-	bool escritura_ok = true;
 	agregar_a_paquete(nuevo_paquete, &pid, sizeof(int));
 	agregar_a_paquete(nuevo_paquete, &escritura_ok, sizeof(bool));
 	enviar_paquete(nuevo_paquete, conexion);

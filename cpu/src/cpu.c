@@ -602,9 +602,9 @@ void enviar_syscall_sleep(int pid, int tiempo) {
 	eliminar_paquete(paquete);
 }
 
-void enviar_syscall_io(int pid, cod_instruccion syscall, int direccion_fisica, int tamanio_io) {
+void enviar_syscall_io(int pid, cod_instruccion syscall, int direccion_logica, int tamanio_io) {
 	t_paquete *paquete = iniciar_paquete_syscall(pid, syscall);
-	agregar_a_paquete(paquete, &direccion_fisica, sizeof(int));
+	agregar_a_paquete(paquete, &direccion_logica, sizeof(int));
 	agregar_a_paquete(paquete, &tamanio_io, sizeof(int));
 	enviar_paquete(paquete, conexion_kernel_scheduler);
 	eliminar_paquete(paquete);
@@ -646,8 +646,7 @@ void enviar_syscall(int pid, cod_instruccion syscall, char **instruccion_parsead
 		{
 			int direccion_logica = (int)leer_registro(instruccion_parseada[1]);
 			int tamanio_io = (int)leer_registro(instruccion_parseada[2]);
-			int direccion_fisica = traducir_y_validar_direccion(direccion_logica, tamanio_io);
-			enviar_syscall_io(pid, syscall, direccion_fisica, tamanio_io);
+			enviar_syscall_io(pid, syscall, direccion_logica, tamanio_io);
 			break;
 		}
 		case INIT_PROC: 

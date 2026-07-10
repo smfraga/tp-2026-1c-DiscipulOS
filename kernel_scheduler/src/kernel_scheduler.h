@@ -91,7 +91,7 @@ typedef struct
     t_proceso *proceso;
     op_code operacion;
     int tiempo_sleep;
-    uint32_t direccion_fisica;
+    int direccion_logica;
     int tamanio;
     char *texto_a_imprimir;
     char *nombre_interfaz;

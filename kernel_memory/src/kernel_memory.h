@@ -56,6 +56,7 @@ bool hay_espacio(int bytes);
 void responder_lectura_memoria();
 char *leer_contenido(int direccion_fisica, int tamanio_leer);
 t_memory_stick *obtener_memory_stick(int direccion_fisica);
+int traducir_direccion_logica_a_fisica(int pid, int direccion_logica, int tamanio);
 void responder_escritura_memoria(int conexion);
 void escribir_contenido(int direccion_fisica, int tamanio_escribir, char *datos);
 void responder_mem_alloc();
