@@ -1045,11 +1045,38 @@ void destruir_proceso(void *elemento)
 	if (proc->texto_pendiente != NULL)
 	{
 		free(proc->texto_pendiente);
+		proc->texto_pendiente = NULL;
 	}
 	if (proc->tiene_escritura_pendiente && proc->texto_pendiente != NULL) {
-        free(proc->texto_pendiente);
-    }
+		free(proc->texto_pendiente);
+		proc->texto_pendiente = NULL;
+	}
 	free(proc);		  // Liberamos el struct
+}
+
+void finalizar_proceso_por_bsod(t_proceso *p)
+{
+	p->estado = ESTADO_EXIT;
+	log_info(logger, "## (%d) finalizó su ejecución con motivo de BSOD", p->pid);
+
+	// Avisar a Kernel Memory
+	t_paquete *paquete_fin = crear_paquete(FINALIZAR_PROCESO);
+	int pid = p->pid;
+	agregar_a_paquete(paquete_fin, &pid, sizeof(int));
+	
+	pthread_mutex_lock(&mutex_conexion_memory);
+	enviar_paquete(paquete_fin, conexion_kernel_memory);
+	pthread_mutex_unlock(&mutex_conexion_memory);
+	
+	eliminar_paquete(paquete_fin);
+
+	// Remover de lista_procesos
+	pthread_mutex_lock(&mutex_lista_procesos);
+	remover_proceso_de_lista_por_pid(lista_procesos, p->pid);
+	pthread_mutex_unlock(&mutex_lista_procesos);
+
+	// Destruir PCB
+	destruir_proceso(p);
 }
 
 void *escuchar_kernel_memory(void *arg)
@@ -1076,21 +1103,37 @@ void *escuchar_kernel_memory(void *arg)
 		{
 			log_error(logger, "¡Catástrofe! Kernel Memory reportó corrupción de memoria (BSOD)");
 
+			t_list *aux_list = list_create();
+
 			// 1. Procesos en NEW (Como es t_queue, lo vaciamos popeando)
 			pthread_mutex_lock(&mutex_estado_new);
 			while (!queue_is_empty(estado_new))
 			{
 				t_proceso *p = queue_pop(estado_new);
-				log_info(logger, "## (%d) finalizó su ejecución con motivo de BSOD", p->pid);
+				list_add(aux_list, p);
 			}
 			pthread_mutex_unlock(&mutex_estado_new);
 
-			// 2. Procesos en READY
+			// 2. Procesos en READY / CMN
 			pthread_mutex_lock(&mutex_estado_ready);
-			for (int i = 0; i < list_size(estado_ready); i++)
+			if (strcmp(algoritmo_planificacion, "CMN") == 0)
 			{
-				t_proceso *p = list_get(estado_ready, i);
-				log_info(logger, "## (%d) finalizó su ejecución con motivo de BSOD", p->pid);
+				for (int i = 0; i < cantidad_colas_cmn; i++)
+				{
+					while (!list_is_empty(colas_cmn[i]))
+					{
+						t_proceso *p = list_remove(colas_cmn[i], 0);
+						list_add(aux_list, p);
+					}
+				}
+			}
+			else
+			{
+				while (!list_is_empty(estado_ready))
+				{
+					t_proceso *p = list_remove(estado_ready, 0);
+					list_add(aux_list, p);
+				}
 			}
 			pthread_mutex_unlock(&mutex_estado_ready);
 
@@ -1101,37 +1144,48 @@ void *escuchar_kernel_memory(void *arg)
 				conexion_cpu *cpu = list_get(lista_conexiones_cpu, i);
 				if (cpu->ocupada && cpu->proceso_actual != NULL)
 				{
-					log_info(logger, "## (%d) finalizó su ejecución con motivo de BSOD", cpu->proceso_actual->pid);
+					t_proceso *p = cpu->proceso_actual;
+					cpu->proceso_actual = NULL;
+					cpu->ocupada = false;
+					list_add(aux_list, p);
 				}
 			}
 			pthread_mutex_unlock(&mutex_lista_cpu);
 
 			// 4. Procesos en BLOCK
 			pthread_mutex_lock(&mutex_estado_block);
-			for (int i = 0; i < list_size(estado_block); i++)
+			while (!list_is_empty(estado_block))
 			{
-				t_proceso *p = list_get(estado_block, i);
-				log_info(logger, "## (%d) finalizó su ejecución con motivo de BSOD", p->pid);
+				t_proceso *p = list_remove(estado_block, 0);
+				list_add(aux_list, p);
 			}
 			pthread_mutex_unlock(&mutex_estado_block);
 
 			// 5. Procesos en SUSP_BLOCK
 			pthread_mutex_lock(&mutex_estado_susp_block);
-			for (int i = 0; i < list_size(estado_susp_block); i++)
+			while (!list_is_empty(estado_susp_block))
 			{
-				t_proceso *p = list_get(estado_susp_block, i);
-				log_info(logger, "## (%d) finalizó su ejecución con motivo de BSOD", p->pid);
+				t_proceso *p = list_remove(estado_susp_block, 0);
+				list_add(aux_list, p);
 			}
 			pthread_mutex_unlock(&mutex_estado_susp_block);
 
 			// 6. Procesos en SUSP_READY
 			pthread_mutex_lock(&mutex_estado_susp_ready);
-			for (int i = 0; i < list_size(estado_susp_ready); i++)
+			while (!list_is_empty(estado_susp_ready))
 			{
-				t_proceso *p = list_get(estado_susp_ready, i);
-				log_info(logger, "## (%d) finalizó su ejecución con motivo de BSOD", p->pid);
+				t_proceso *p = list_remove(estado_susp_ready, 0);
+				list_add(aux_list, p);
 			}
 			pthread_mutex_unlock(&mutex_estado_susp_ready);
+
+			// Finalizamos todos los procesos recolectados
+			for (int i = 0; i < list_size(aux_list); i++)
+			{
+				t_proceso *p = list_get(aux_list, i);
+				finalizar_proceso_por_bsod(p);
+			}
+			list_destroy(aux_list);
 
 			log_error(logger, "Apagando Kernel Scheduler por BSOD...");
 			exit(EXIT_FAILURE);

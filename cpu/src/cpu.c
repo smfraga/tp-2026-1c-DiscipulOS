@@ -951,6 +951,16 @@ void ejecutar_ciclo_instruccion(int pid, int check_interrupcion)
 
 	while (proceso_ejecutando)
 	{
+		pthread_mutex_lock(&mutex_cpu);
+		if (!cpu_activa)
+		{
+			pthread_mutex_unlock(&mutex_cpu);
+			log_warning(logger, "Abortando ejecución del ciclo de instrucción: CPU desactivada.");
+			proceso_ejecutando = false;
+			break;
+		}
+		pthread_mutex_unlock(&mutex_cpu);
+
 		// 1 - Etapa FETCH
 		char *instruccion = etapa_fetch_instruccion(pid, registros.pc);
 		if (instruccion == NULL)
