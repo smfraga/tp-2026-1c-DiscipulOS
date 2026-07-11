@@ -1420,7 +1420,6 @@ t_proceso *obtener_proceso(int pid)
 			return proceso;
 		}
 	}
-	log_warning(logger, "Proceso PID: %d no encontrado", pid);
 	pthread_mutex_unlock(&mutex_lista_procesos);
 	return NULL;
 }
