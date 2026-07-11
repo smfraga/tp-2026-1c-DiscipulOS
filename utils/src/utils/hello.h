@@ -132,7 +132,8 @@ typedef enum
     EXIT,
     ERROR,
     DESALOJO_POR_COMPACTACION,
-    SEG_FAULT
+    SEG_FAULT,
+    BSOD
 } cod_instruccion;
 
 typedef struct

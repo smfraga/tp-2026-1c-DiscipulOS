@@ -241,11 +241,7 @@ void *escuchar_interrupciones(void *arg)
 		case -1:
 		case 0:
 			log_error(logger, "Se perdió la conexión con el puerto de interrupciones.");
-			pthread_mutex_lock(&mutex_cpu);
-			cpu_activa = false;
-			pthread_mutex_unlock(&mutex_cpu);
-
-			return NULL;
+			exit(EXIT_FAILURE);
 		default:
 			log_warning(logger, "Operación desconocida del canal de interrupciones.");
 			break;
@@ -1011,8 +1007,7 @@ void ciclo_principal()
 
 		if (cod_op == -1 || cod_op == 0) {
 			log_error(logger, "Se perdió la conexión principal con el Kernel Scheduler.");
-			cpu_activa = false;
-			break;
+			exit(EXIT_FAILURE);
 		}
 
 		pthread_mutex_lock(&mutex_cpu);
