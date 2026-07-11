@@ -518,18 +518,20 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 
 			break;
 		}
-		  case BSOD:
-  		{
-  			log_debug(logger, "## (%d) - Desalojado por BSOD", pid);
-  			t_proceso *proc_a_finalizar = liberar_cpu_y_obtener_proceso(id_cpu);
-  			sem_post(&sem_cpus_libres);
-  			if (proc_a_finalizar != NULL)
-  			{
-  				finalizar_proceso_por_bsod(proc_a_finalizar);
-  			}
-  			list_destroy_and_destroy_elements(paquete, free);
-  			break;
-  		}
+		case BSOD:
+		{
+			paquete = recibir_paquete(conexion);
+			int pid_recibido = *(int *)list_get(paquete, 0);
+			log_debug(logger, "## (%d) - Desalojado por BSOD", pid_recibido);
+			t_proceso *proc_a_finalizar = liberar_cpu_y_obtener_proceso(id_cpu);
+			sem_post(&sem_cpus_libres);
+			if (proc_a_finalizar != NULL)
+			{
+				finalizar_proceso_por_bsod(proc_a_finalizar);
+			}
+			list_destroy_and_destroy_elements(paquete, free);
+			break;
+		}
 		case DESALOJO_POR_PRIORIDAD:
 		{
 			paquete = recibir_paquete(conexion);
