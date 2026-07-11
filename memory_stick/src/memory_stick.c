@@ -114,8 +114,8 @@ void *atender_peticiones(void *arg)
 		int cod_op = recibir_operacion(socket_cliente);
 		if (cod_op == -1 || cod_op == 0)
 		{
-			log_warning(logger, "[%s] Conexión perdida. Operación recibida: %d", origen, cod_op);
-			break;
+			log_warning(logger, "Apagando Memory Stick");
+			abort();
 		}
 
 		switch (cod_op)
@@ -131,7 +131,7 @@ void *atender_peticiones(void *arg)
 			break;
 		default:
 			log_warning(logger, "[%s] Operación desconocida recibida: %d", origen, cod_op);
-			break;
+			abort();
 		}
 	}
 

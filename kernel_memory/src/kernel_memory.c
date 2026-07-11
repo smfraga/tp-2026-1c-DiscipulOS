@@ -226,7 +226,7 @@ void recibir_operaciones_ks()
 		default:
 			log_warning(logger, "KS se ha desconectado");
 			close(conexion_ks);
-			return;
+			abort();
 		}
 	}
 }
