@@ -223,6 +223,10 @@ void *planificador_largo_plazo(void *arg)
 			pthread_mutex_unlock(&mutex_conexion_memory);
 			eliminar_paquete(paquete_fin);
 
+			pthread_mutex_lock(&mutex_lista_procesos);
+			remover_proceso_de_lista_por_pid(lista_procesos, proceso->pid);
+			pthread_mutex_unlock(&mutex_lista_procesos);
+
 			destruir_proceso(proceso);
 			continue; // Abortamos este ciclo y pasamos al siguiente proceso en NEW
 		}
@@ -1068,6 +1072,10 @@ void destruir_proceso(void *elemento)
 
 void finalizar_proceso_por_bsod(t_proceso *p)
 {
+	if (p == NULL)
+	{
+		return;
+	}
 	p->estado = ESTADO_EXIT;
 	log_info(logger, "## (%d) finalizó su ejecución con motivo de BSOD", p->pid);
 
@@ -1550,6 +1558,10 @@ void *escuchar_kernel_memory(void *arg)
 				enviar_paquete(paquete_fin, conexion_kernel_memory);
 
 				eliminar_paquete(paquete_fin);
+
+				pthread_mutex_lock(&mutex_lista_procesos);
+				remover_proceso_de_lista_por_pid(lista_procesos, proceso_a_finalizar->pid);
+				pthread_mutex_unlock(&mutex_lista_procesos);
 
 				destruir_proceso(proceso_a_finalizar);
 			}
@@ -2254,6 +2266,10 @@ void remover_proceso_de_lista_por_pid(t_list *lista, int pid)
 	for (int i = 0; i < list_size(lista); i++)
 	{
 		t_proceso *p = list_get(lista, i);
+		if (p == NULL)
+		{
+			continue;
+		}
 		if (p->pid == pid)
 		{
 			list_remove(lista, i);
