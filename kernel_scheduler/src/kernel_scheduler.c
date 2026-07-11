@@ -10,6 +10,7 @@ pthread_mutex_t mutex_estado_new;
 sem_t sem_hay_en_estado_new;
 
 bool compactacion_en_curso;
+bool bsod_en_curso;
 int indice_des_suspension;
 int contador_suspensiones;
 
@@ -121,6 +122,7 @@ int main(int argc, char *argv[])
 	}
 
 	compactacion_en_curso = false;
+	bsod_en_curso = false;
 	indice_des_suspension = 0;
 	contador_suspensiones = 0;
 
@@ -261,7 +263,7 @@ void *planificador_corto_plazo(void *arg)
 		sem_wait(&sem_ready);
 		sem_wait(&sem_cpus_libres);
 
-		if (compactacion_en_curso)
+		if (compactacion_en_curso || bsod_en_curso)
 		{
 			// Devolvemos los tickets porque no podemos despachar ahora
 			sem_post(&sem_ready);
@@ -499,22 +501,31 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 		{
 			// 1. Limpiamos el socket recibiendo el paquete (CPU te manda el PID adentro)
 			paquete = recibir_paquete(conexion);
-			// int pid_devuelto = *(int*)list_get(paquete, 0); // Por si lo querés usar
 			list_destroy_and_destroy_elements(paquete, free);
 
 			// 2. Desvinculamos al proceso de la butaca de la CPU
 			t_proceso *proceso_desalojado = liberar_cpu_y_obtener_proceso(id_cpu);
+			if (proceso_desalojado != NULL)
+			{
+				sem_post(&sem_cpus_libres);
+			}
 
-			// 3. Log obligatorio de la cátedra para el desalojo[cite: 7]
+			if (bsod_en_curso)
+			{
+				if (proceso_desalojado != NULL)
+				{
+					finalizar_proceso_por_bsod(proceso_desalojado);
+				}
+				break;
+			}
+
+			// 3. Log obligatorio de la cátedra para el desalojo
 			log_info(logger, "## (%d) - Desalojado por fin de quantum", proceso_desalojado->pid);
 			
 
 			proceso_desalojado->estado = READY;
 			log_info(logger, "## (%d) Pasa del estado EXEC al estado READY", proceso_desalojado->pid);
 			encolar_en_ready(proceso_desalojado, false);
-
-			// 4. ¡Habilitamos la CPU para el próximo cliente!
-			sem_post(&sem_cpus_libres);
 
 			break;
 		}
@@ -524,9 +535,9 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 			int pid_recibido = *(int *)list_get(paquete, 0);
 			log_debug(logger, "## (%d) - Desalojado por BSOD", pid_recibido);
 			t_proceso *proc_a_finalizar = liberar_cpu_y_obtener_proceso(id_cpu);
-			sem_post(&sem_cpus_libres);
 			if (proc_a_finalizar != NULL)
 			{
+				sem_post(&sem_cpus_libres);
 				finalizar_proceso_por_bsod(proc_a_finalizar);
 			}
 			list_destroy_and_destroy_elements(paquete, free);
@@ -538,12 +549,24 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 			list_destroy_and_destroy_elements(paquete, free);
 
 			t_proceso *proceso_desalojado = liberar_cpu_y_obtener_proceso(id_cpu);
+			if (proceso_desalojado != NULL)
+			{
+				sem_post(&sem_cpus_libres);
+			}
+
+			if (bsod_en_curso)
+			{
+				if (proceso_desalojado != NULL)
+				{
+					finalizar_proceso_por_bsod(proceso_desalojado);
+				}
+				break;
+			}
 
 			proceso_desalojado->estado = READY;
 			log_info(logger, "## (%d) Pasa del estado EXEC al estado READY", proceso_desalojado->pid);
 			encolar_en_ready(proceso_desalojado, false);
 
-			sem_post(&sem_cpus_libres);
 			break;
 		}
 		case -1:
@@ -562,6 +585,18 @@ void procesar_syscall(cod_instruccion syscall, int pid, int conexion, int id_cpu
 {
 	char *nombre_archivo;
 	int prioridad;
+
+	if (bsod_en_curso)
+	{
+		t_proceso *proc_a_finalizar = liberar_cpu_y_obtener_proceso(id_cpu);
+		if (proc_a_finalizar != NULL)
+		{
+			sem_post(&sem_cpus_libres);
+			finalizar_proceso_por_bsod(proc_a_finalizar);
+		}
+		list_destroy_and_destroy_elements(paquete, free);
+		return;
+	}
 
 	switch (syscall)
 	{
@@ -1123,6 +1158,7 @@ void *escuchar_kernel_memory(void *arg)
 
 		case MEMORIA_CORRUPTA:
 		{
+			bsod_en_curso = true;
 			log_error(logger, "¡Catástrofe! Kernel Memory reportó corrupción de memoria (BSOD)");
 
 			t_list *aux_list = list_create();
