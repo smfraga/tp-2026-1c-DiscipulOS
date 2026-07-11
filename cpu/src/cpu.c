@@ -229,7 +229,7 @@ void *escuchar_interrupciones(void *arg)
 			op_code motivo = *(op_code *)list_get(paquete_interrupcion, 1);
 
 			pthread_mutex_lock(&mutex_cpu);
-			if (pid_en_ejecucion == pid_recibido)
+			if (pid_en_ejecucion == pid_recibido || pid_recibido == -1) 
 			{
 				interrupcion_pendiente = true;
 				motivo_actual_interrupcion = motivo;

@@ -519,7 +519,9 @@ void recibir_operaciones_cpu(int conexion, int id_cpu)
 		}
 		case BSOD:
 		{
-			log_debug(logger, "## (%d) - Desalojado por BSOD", pid);
+			paquete = recibir_paquete(conexion);
+			int pid_recibido = *(int *)list_get(paquete, 0);
+			log_debug(logger, "## (%d) - Desalojado por BSOD", pid_recibido);
 			t_proceso *proc_a_finalizar = liberar_cpu_y_obtener_proceso(id_cpu);
 			sem_post(&sem_cpus_libres);
 			if (proc_a_finalizar != NULL)
