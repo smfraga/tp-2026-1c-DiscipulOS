@@ -167,4 +167,5 @@ void evaluar_des_suspension();
 void *hilo_esperar_cpus_y_compactar(void *arg);
 void terminar_proceso(int pid, int id_cpu, t_list *paquete);
 void terminar_proceso_segfault(int pid, int id_cpu, t_list *paquete);
+void finalizar_proceso_por_bsod(t_proceso *p);
 void encolar_en_ready(t_proceso *proceso, bool al_principio);
