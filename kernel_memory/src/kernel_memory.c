@@ -312,6 +312,9 @@ int obtener_memoria_proceso(int pid)
 	int memoria_proceso = 0;
 
 	t_proceso *proceso = obtener_proceso(pid);
+	if (proceso == NULL) {
+		return 0;
+	}
 	t_list *segmentos = proceso->contexto.segmentos;
 	for (int i = 0; i < list_size(segmentos); i++)
 	{
@@ -557,6 +560,10 @@ void responder_mem_alloc()
 	}
 
 	t_proceso *proceso = obtener_proceso(pid);
+	if (proceso == NULL) {
+		list_destroy_and_destroy_elements(paquete, free);
+		return;
+	}
 	t_list *tabla_segmentos_proceso = proceso->contexto.segmentos;
 
 	if (!crear_segmento_nuevo(tabla_segmentos_proceso, id, tamanio))
@@ -900,6 +907,10 @@ void responder_mem_free()
 
 	// Buscamos el proceso y su tabla local
 	t_proceso *proceso = obtener_proceso(pid);
+	if (proceso == NULL) {
+		list_destroy_and_destroy_elements(paquete, free);
+		return;
+	}
 	t_list *tabla_segmentos_proceso = proceso->contexto.segmentos;
 
 	// Buscamos el segmento específico para guardar su base y tamaño antes de destruirlo
@@ -1329,6 +1340,11 @@ void responder_contexto_ejecucion(int conexion)
 	list_destroy_and_destroy_elements(paquete, free);
 
 	t_proceso *proceso = obtener_proceso(pid);
+	if (proceso == NULL)
+	{
+		log_warning(logger, "No se encontró el proceso %d para responder contexto", pid);
+		return;
+	}
 	t_contexto_ejecucion *contexto = &(proceso->contexto);
 
 	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_CONTEXTO_EJECUCION);
@@ -1363,7 +1379,10 @@ void actualizar_contexto_ejecucion(int conexion)
 void actualizar_registros(int pid, t_registros *registros_actualizados)
 {
 	t_proceso *proceso = obtener_proceso(pid);
-	proceso->contexto.registros = *registros_actualizados;
+	if (proceso != NULL)
+	{
+		proceso->contexto.registros = *registros_actualizados;
+	}
 }
 
 void responder_instruccion(int conexion)
@@ -1376,6 +1395,10 @@ void responder_instruccion(int conexion)
 	usleep(instruction_delay * 1000);
 
 	char *instruccion = obtener_instruccion(pid, pc);
+
+	if (instruccion == NULL) {
+		return;
+	}
 
 	t_paquete *nuevo_paquete = crear_paquete(RESPUESTA_INSTRUCCION);
 	agregar_a_paquete(nuevo_paquete, instruccion, strlen(instruccion) + 1);
@@ -1405,6 +1428,10 @@ t_proceso *obtener_proceso(int pid)
 char *obtener_instruccion(int pid, uint32_t pc)
 {
 	t_proceso *proceso = obtener_proceso(pid);
+	if(proceso == NULL){
+		log_warning(logger, "No se encontro el proceso %d", pid);
+		return NULL;
+	}
 	t_list *intrucciones = proceso->instrucciones;
 	char *instruccion = list_get(intrucciones, (int)pc);
 	log_info(logger, "## PID: %d - Obtener instrucción: %d - Instrucción: %s", pid, pc, instruccion);
